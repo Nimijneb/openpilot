@@ -325,4 +325,14 @@ EVENTS_SP: dict[int, dict[str, Alert | AlertCallbackType]] = {
       AlertStatus.normal, AlertSize.small,
       Priority.LOW, VisualAlert.none, AudibleAlert.prompt, 1.),
   },
+
+  # Rivian: the stock ACM ended ACC by itself (no pedal, stalk or fault flag); the truck shows its own message.
+  # PERMANENT, because openpilot has already followed cruise out when this shows
+  EventNameSP.accTurnedOffByCar: {
+    ET.PERMANENT: Alert(
+      "Rivian ACC Turned Off",
+      "Ended by the truck, not openpilot",
+      AlertStatus.userPrompt, AlertSize.mid,
+      Priority.MID, VisualAlert.none, AudibleAlert.prompt, 4.),
+  },
 }

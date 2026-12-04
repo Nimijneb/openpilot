@@ -406,6 +406,7 @@ struct OnroadEventSP @0xda96579883444c35 {
     jetlinkChime @37;
     speedLimitDropPending @38;  # fork: stock-harness Rivian, a lower limit is waiting out its grace period
     speedLimitDenied @39;       # fork: stock-harness Rivian, a stalk-down tap kept the previous limit
+    accTurnedOffByCar @40;  # Rivian: the stock ACM left ACC on its own while openpilot was engaged
   }
 }
 

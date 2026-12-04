@@ -14,6 +14,11 @@ GearShifter = structs.CarState.GearShifter
 # flash the warning.
 TOI_FAULT_FRAMES = 30  # 0.3 s at 100 Hz
 
+# The driver ends ACC with the brake, the stalk (any position off idle), or by leaving Drive, a door or the
+# seatbelt. On CAN the brake shows 19-30 ms before the ACM leaves ACC, so 0.5 s of look-back covers it.
+ACM_SELF_EXIT_LOOKBACK_FRAMES = 50
+ACM_SELF_EXIT_MIN_SPEED = 1.  # m/s, not at standstill, where the ACM has its own hold timeouts
+
 
 class CarState(CarStateBase, CarStateExt):
   def __init__(self, CP, CP_SP):
@@ -35,6 +40,8 @@ class CarState(CarStateBase, CarStateExt):
     self.toi_dropout_warn = False
     # not 0 while the ACM is not ready to take ACC (e.g. the first ~60 s after the truck wakes), see carcontroller
     self.acm_fault_supervisor_state = 0
+    self.cruise_enabled_prev = False
+    self.frames_since_driver_exit_input = ACM_SELF_EXIT_LOOKBACK_FRAMES
 
   def update(self, can_parsers) -> tuple[structs.CarState, structs.CarStateSP]:
     cp = can_parsers[Bus.pt]
@@ -111,6 +118,19 @@ class CarState(CarStateBase, CarStateExt):
 
     # AEB
     ret.stockAeb = cp_cam.vl["ACM_AebRequest"]["ACM_EnableRequest"] != 0
+
+    # The stock ACM sometimes leaves ACC on its own while cruising, with no fault flag on CAN (camera/radar condition,
+    # an internal check). The truck shows its own message; flag it so openpilot can say why it disengaged.
+    # carFaultedNonCritical: set for one frame, on the frame cruise ends with no driver input in the look-back.
+    stalk_used = any(int(r) != 0 for r in cp.vl_all["VDM_AdasSts"]["VDM_UserAdasRequest"])
+    driver_exit_input = (ret.brakePressed or stalk_used or ret.gearShifter != GearShifter.drive or
+                         ret.doorOpen or ret.seatbeltUnlatched)
+    self.frames_since_driver_exit_input = 0 if driver_exit_input else \
+      min(self.frames_since_driver_exit_input + 1, ACM_SELF_EXIT_LOOKBACK_FRAMES)
+    ret.carFaultedNonCritical = (self.cruise_enabled_prev and not ret.cruiseState.enabled and not ret.accFaulted and
+                                 ret.vEgo > ACM_SELF_EXIT_MIN_SPEED and
+                                 self.frames_since_driver_exit_input >= ACM_SELF_EXIT_LOOKBACK_FRAMES)
+    self.cruise_enabled_prev = ret.cruiseState.enabled
 
     # Messages needed by carcontroller
     self.acm_fault_supervisor_state = int(cp_cam.vl["ACM_Status"]["ACM_FaultSupervisorState"])
