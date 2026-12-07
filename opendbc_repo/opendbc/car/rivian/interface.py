@@ -23,7 +23,8 @@ class CarInterface(CarInterfaceBase):
       ret.flags |= RivianFlags.GEN2.value
 
     ret.steerActuatorDelay = 0.15
-    ret.steerLimitTimer = 0.4
+    ret.steerAtStandstill = True
+    ret.steerLimitTimer = 0.8  # local: 0.4 flagged normal low-speed turn-in as steerSaturated
     CarInterfaceBase.configure_torque_tune(candidate, ret.lateralTuning)
 
     ret.steerControlType = structs.CarParams.SteerControlType.torque
