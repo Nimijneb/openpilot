@@ -143,9 +143,52 @@ class HudRendererSP(HudRenderer):
   def _draw_current_speed(self, rect: rl.Rectangle) -> None:
     self.speed_renderer.render(rect)
 
+  def _draw_jetlink_status(self, rect: rl.Rectangle) -> None:
+    """Draw Jetlink status indicator in upper right corner."""
+    jetlink = ui_state.jetlink
+    if jetlink is None:
+      return
+
+    # Status based on the phase Jetlink reports (jetlink.openpilot.status.PHASES).
+    phase = jetlink.phase
+    if phase == 'active':
+      text, color = tr("JetlinkActive"), rl.Color(21, 197, 165, 255)   # green, Jetlink logo
+    elif phase in ('failed', 'unavailable', 'reconnecting'):
+      text, color = tr("JetlinkDegraded"), rl.Color(218, 86, 67, 255)  # orange/red
+    elif phase in ('preparing', 'connecting', 'prepared', 'waiting'):
+      text, color = tr("JetlinkPreparing"), rl.Color(218, 202, 37, 255)  # yellow
+    else:
+      text, color = tr("Jetlink"), rl.Color(255, 255, 255, 255)
+
+    # Jetlink "J" logo settings
+    j_logo_size = 40
+    padding = 12
+    x = rect.x + rect.width - j_logo_size - padding
+    y = rect.y + padding
+
+    # Draw background circle for J logo
+    rl.draw_circle(int(x + j_logo_size / 2), int(y + j_logo_size / 2), j_logo_size // 2, rl.Color(0, 0, 0, 166))
+
+    # Draw J letter
+    rl.draw_text_ex(self._font_bold, "J", rl.Vector2(x + 14, y + 8), 32, 0, color)
+
+    # Status text below logo
+    text_size = measure_text_cached(self._font_medium, text, 36)
+    text_x = x
+    text_y = y + j_logo_size + 4
+    rl.draw_rectangle_rounded(
+      rl.Rectangle(text_x - 4, text_y - 4, text_size.x + 8, text_y + text_size.y - text_y + 8),
+      0.3, 6, rl.Color(0, 0, 0, 166)
+    )
+    rl.draw_text_ex(self._font_medium, text, rl.Vector2(text_x, text_y), 36, 0, color)
+
   def _render(self, rect: rl.Rectangle) -> None:
     self._set_speed_rect = None
     super()._render(rect)
+
+    # Jetlink status indicator in upper right
+    if ui_state.jetlink is not None:
+      self._draw_jetlink_status(rect)
 
     # the MAX box doubles as the "Use Legacy (Chill) Speed Control" switch while it is on screen
     if self._set_speed_rect is not None and self.model_speed_button.visible():
