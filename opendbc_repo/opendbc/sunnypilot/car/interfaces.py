@@ -183,10 +183,14 @@ def _initialize_rivian_stock_harness_long(CP: structs.CarParams, CP_SP: structs.
     return  # the harness is present; _get_params_sp already enabled openpilot longitudinal
   if str(params_dict.get("RivianStockHarnessLong", False)) not in ("1", "True"):
     return
+
+  # Opting in makes openpilot longitudinal *available*: the "sunnypilot Longitudinal Control (Alpha)" toggle then
+  # shows up in the Developer panel, so the user can actually turn it on. Long only engages once both toggles are on.
+  CP.alphaLongitudinalAvailable = True
+
   if str(params_dict.get("AlphaLongitudinalEnabled", False)) not in ("1", "True"):
     return
 
-  CP.alphaLongitudinalAvailable = True
   CP.openpilotLongitudinalControl = True
   CP.safetyConfigs[0].safetyParam |= RivianSafetyFlags.LONG_CONTROL.value
 

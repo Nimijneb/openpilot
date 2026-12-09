@@ -293,17 +293,17 @@ class TestRivianStockHarnessLongToggle(unittest.TestCase):
     from opendbc.car.rivian.values import RivianSafetyFlags
     from opendbc.sunnypilot.car.interfaces import _initialize_rivian_stock_harness_long, has_bsm
 
-    for toggle, alpha_long in ((True, True), (False, True), (True, False)):
+    for toggle, alpha_long in ((True, True), (True, False), (False, True), (False, False)):
       with self.subTest(toggle=toggle, alpha_long=alpha_long):
         cp, sp = self._cp(harness=False)
         _initialize_rivian_stock_harness_long(cp, sp, {
           "RivianStockHarnessLong": "1" if toggle else "0",
           "AlphaLongitudinalEnabled": "1" if alpha_long else "0",
         })
-        expected = toggle and alpha_long
-        self.assertEqual(cp.openpilotLongitudinalControl, expected)
-        self.assertEqual(cp.alphaLongitudinalAvailable, expected)
-        self.assertEqual(bool(cp.safetyConfigs[0].safetyParam & RivianSafetyFlags.LONG_CONTROL), expected)
+        # opting in makes long available (the alpha toggle becomes visible), but it only engages with both toggles on
+        self.assertEqual(cp.alphaLongitudinalAvailable, toggle)
+        self.assertEqual(cp.openpilotLongitudinalControl, toggle and alpha_long)
+        self.assertEqual(bool(cp.safetyConfigs[0].safetyParam & RivianSafetyFlags.LONG_CONTROL), toggle and alpha_long)
         # the stock harness does not carry the blind-spot or radar buses
         self.assertFalse(has_bsm(cp, sp))
         self.assertTrue(cp.radarUnavailable)
