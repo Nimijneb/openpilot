@@ -175,7 +175,7 @@ def _initialize_rivian_stock_harness_long(CP: structs.CarParams, CP_SP: structs.
   # openpilot longitudinal normally requires the longitudinal harness. What that harness adds is the set-speed
   # buttons, blind-spot-monitor signals and radar tracks on its extra bus; the stock harness already carries the
   # ACC actuation path. With this opt-in, a stock-harness truck can run openpilot long too. There are no wheel
-  # +/- buttons then, so the set speed stays pinned at V_CRUISE_MAX (145 kph / 90 mph): brake to slow, press the
+  # +/- buttons then, so the set speed stays pinned at 82 mph: brake to slow, press the
   # accelerator to go faster. Off by default, and it also needs "openpilot longitudinal control" to be enabled.
   if CP.brand != 'rivian':
     return
