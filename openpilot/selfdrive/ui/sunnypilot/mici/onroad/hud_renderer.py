@@ -50,6 +50,32 @@ class HudRendererSP(HudRenderer):
     super()._render(rect)
     self.blind_spot_indicators.render(rect)
     self.lane_centering_indicator.render(rect)
+    if ui_state.jetlink is not None:
+      self._draw_jetlink_status(rect)
+
+  def _draw_jetlink_status(self, rect: rl.Rectangle) -> None:
+    """Draw a compact Jetlink 'J' badge in the upper right, clear of the confidence ball."""
+    jetlink = ui_state.jetlink
+    if jetlink is None:
+      return
+
+    # Status based on the phase Jetlink reports (jetlink.openpilot.status.PHASES).
+    phase = jetlink.phase
+    if phase == 'active':
+      color = rl.Color(21, 197, 165, 255)     # green
+    elif phase in ('failed', 'unavailable', 'reconnecting'):
+      color = rl.Color(218, 86, 67, 255)      # orange/red
+    elif phase in ('preparing', 'connecting', 'prepared', 'waiting'):
+      color = rl.Color(218, 202, 37, 255)     # yellow
+    else:
+      color = rl.Color(255, 255, 255, 255)
+
+    badge = 24
+    # the confidence ball owns the right edge; sit just inside it
+    x = rect.x + rect.width - 44 - badge
+    y = rect.y + 6
+    rl.draw_circle(int(x + badge / 2), int(y + badge / 2), badge // 2, rl.Color(0, 0, 0, 166))
+    rl.draw_text_ex(self._font_bold, "J", rl.Vector2(x + 4, y + 2), 20, 0, color)
 
   def _max_tap_rect(self) -> rl.Rectangle:
     return rl.Rectangle(self._rect.x, self._rect.y, MAX_TAP_WIDTH, MAX_TAP_HEIGHT)
