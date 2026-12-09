@@ -1,7 +1,7 @@
 import copy
 from opendbc.can import CANParser
 from opendbc.car import Bus, structs
-from opendbc.car.interfaces import CarStateBase
+from opendbc.car.interfaces import CarStateBase, V_CRUISE_MAX
 from opendbc.car.rivian.torque_rt import refused_torque_parser
 from opendbc.car.rivian.values import DBC, GEAR_MAP, RivianFlags
 from opendbc.car.common.conversions import Conversions as CV
@@ -14,17 +14,12 @@ GearShifter = structs.CarState.GearShifter
 # flash the warning.
 TOI_FAULT_FRAMES = 30  # 0.3 s at 100 Hz
 
-# Without the longitudinal harness there are no wheel +/- buttons to change the set speed, so openpilot pins it
-# here. 82 mph sits a touch below the harness path's 85 mph cap (see carstate_ext.MAX_SET_SPEED), so the less
-# validated stock-harness beta never offers a higher set speed than the recommended harness.
-STOCK_HARNESS_SET_SPEED_KPH = 82 * CV.MPH_TO_KPH
-
 
 class CarState(CarStateBase, CarStateExt):
   def __init__(self, CP, CP_SP):
     CarStateBase.__init__(self, CP, CP_SP)
     CarStateExt.__init__(self, CP, CP_SP)
-    self.last_speed = STOCK_HARNESS_SET_SPEED_KPH
+    self.last_speed = V_CRUISE_MAX
 
     self.acm_lka_hba_cmd: dict | None = None
     self.sccm_wheel_touch: dict | None = None

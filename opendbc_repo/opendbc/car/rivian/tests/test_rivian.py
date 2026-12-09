@@ -304,9 +304,9 @@ class TestRivianStockHarnessLongToggle(unittest.TestCase):
         self.assertEqual(cp.alphaLongitudinalAvailable, toggle)
         self.assertEqual(cp.openpilotLongitudinalControl, toggle and alpha_long)
         self.assertEqual(bool(cp.safetyConfigs[0].safetyParam & RivianSafetyFlags.LONG_CONTROL), toggle and alpha_long)
-        # the stock harness does not carry the blind-spot or radar buses
+        # blind-spot still needs the harness's alt bus; radar tracks are native on bus 1
         self.assertFalse(has_bsm(cp, sp))
-        self.assertTrue(cp.radarUnavailable)
+        self.assertFalse(cp.radarUnavailable)
 
   def test_toggle_is_a_noop_with_the_harness(self):
     from opendbc.sunnypilot.car.interfaces import _initialize_rivian_stock_harness_long
