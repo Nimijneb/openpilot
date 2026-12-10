@@ -1,0 +1,122 @@
+"""
+Copyright (c) 2026-, sunnypilot, and a number of other contributors.
+
+This file is part of sunnypilot and is licensed under the MIT License.
+See the LICENSE.md file in the root directory for more details.
+"""
+import sys
+import types
+from types import SimpleNamespace
+
+# Params loads a native lib built by scons; stub it before importing the planner.
+_params = types.ModuleType('openpilot.common.params')
+
+
+class _FakeParams:
+  def __init__(self, *a, **k):
+    pass
+
+  def get(self, *a, **k):
+    return None
+
+  def get_bool(self, *a, **k):
+    return False
+
+
+_params.Params = _FakeParams
+sys.modules.setdefault('openpilot.common.params', _params)
+
+from opendbc.car import structs
+from opendbc.sunnypilot.car.rivian.values import RivianFlagsSP
+from openpilot.sunnypilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlannerSP
+
+from openpilot.cereal import custom
+
+TargetSource = custom.LongitudinalPlanSP.LongitudinalPlanSource
+
+
+def _planner(brand='rivian', long=True, harness=False):
+  planner = object.__new__(LongitudinalPlannerSP)
+  planner.CP = structs.CarParams(brand=brand, openpilotLongitudinalControl=long)
+  planner.CP_SP = structs.CarParamsSP()
+  if harness:
+    planner.CP_SP.flags |= RivianFlagsSP.LONGITUDINAL_HARNESS_UPGRADE.value
+  planner.mpc = SimpleNamespace(v_cruise_for_stop_gate=0.)
+  planner.events_sp = SimpleNamespace()
+
+  neutral = SimpleNamespace(update=lambda *a: None, output_v_target=255., output_a_target=0.)
+  planner.scc = SimpleNamespace(
+    update=lambda *a: None,
+    vision=SimpleNamespace(output_v_target=255., output_a_target=0.),
+    map=SimpleNamespace(output_v_target=255., output_a_target=0.),
+    curve=SimpleNamespace(output_v_target=255., output_a_target=0.),
+    governor=SimpleNamespace(output_v_target=255., throttle_scale=lambda: 1.0),
+  )
+  planner.resolver = SimpleNamespace(
+    update=lambda *a: None, speed_limit=0., speed_limit_last=0., speed_limit_final_last=0.,
+    speed_limit_valid=False, speed_limit_last_valid=False, distance=0.,
+  )
+  planner.sla = SimpleNamespace(
+    update=lambda *a: None, output_v_target=255., output_a_target=0.,
+  )
+  return planner
+
+
+def _run(planner, v_cruise, sla_target, has_limit):
+  planner.sla.output_v_target = sla_target
+  planner.resolver.speed_limit_valid = has_limit
+  planner.resolver.speed_limit_last_valid = has_limit
+  car_state = SimpleNamespace(vCruiseCluster=0.)
+  car_control = SimpleNamespace(enabled=True, cruiseControl=SimpleNamespace(override=False))
+
+  class Messages:
+    def __getitem__(self, key):
+      return car_state if key == 'carState' else car_control
+
+  sm = Messages()
+  return planner.update_targets(sm, 25., 0., v_cruise)
+
+
+def test_stock_harness_limit_becomes_target_even_when_lower_than_stalk():
+  # Stalk set 35 mph (~15.6 m/s), SLA cap at 42 mph (~18.8 m/s): the limit must win and raise us.
+  planner = _planner()
+  v, _ = _run(planner, 15.6, 18.8, True)
+  assert planner.source == TargetSource.speedLimitAssist
+  assert v == 18.8
+
+
+def test_stock_harness_limit_caps_above_set_speed():
+  # Driving faster than the limit: SLA wins as before (the lower target).
+  planner = _planner()
+  v, _ = _run(planner, 30., 18.8, True)
+  assert planner.source == TargetSource.speedLimitAssist
+  assert v == 18.8
+
+
+def test_stock_harness_no_limit_falls_back_to_stalk():
+  planner = _planner()
+  v, _ = _run(planner, 15.6, 255., False)
+  assert planner.source == TargetSource.cruise
+  assert v == 15.6
+
+
+def test_curve_cap_still_wins_over_limit():
+  planner = _planner()
+  planner.scc.curve.output_v_target = 12.0
+  v, _ = _run(planner, 15.6, 18.8, True)
+  assert planner.source == TargetSource.curveSpeed
+  assert v == 12.0
+
+
+def test_harness_truck_keeps_stalk_set_speed():
+  planner = _planner(harness=True)
+  v, _ = _run(planner, 15.6, 18.8, True)
+  assert planner.source == TargetSource.cruise
+  assert v == 15.6
+
+
+def test_non_rivian_unaffected():
+  planner = _planner(brand='tesla', long=True)
+  v, _ = _run(planner, 15.6, 18.8, True)
+  assert planner.source == TargetSource.cruise
+  assert v == 15.6

@@ -27,9 +27,11 @@ class CarInterface(CarInterfaceBase):
     CarInterfaceBase.configure_torque_tune(candidate, ret.lateralTuning)
 
     ret.steerControlType = structs.CarParams.SteerControlType.torque
-    ret.radarUnavailable = True
+    # Radar tracks (0x500-0x51f) are native on panda bus 1, which the stock harness already connects (the same
+    # bus as the ADAS parser). Only the park-bus _Fwd messages (wheel buttons, blindspot) need the longitudinal
+    # upgrade module, so radar is always available.
+    ret.radarUnavailable = False
 
-    # TODO: pending finding/handling missing set speed
     ret.alphaLongitudinalAvailable = False
     # openpilot longitudinal is turned on in _get_params_sp, and only when the longitudinal harness (0x131a) is present
 
@@ -68,7 +70,6 @@ class CarInterface(CarInterfaceBase):
 
     if 0x131a in fingerprint[1]:
       ret.flags |= RivianFlagsSP.LONGITUDINAL_HARNESS_UPGRADE.value
-      stock_cp.radarUnavailable = False
       stock_cp.alphaLongitudinalAvailable = True
 
     if alpha_long and stock_cp.alphaLongitudinalAvailable:
