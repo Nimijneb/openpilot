@@ -17,7 +17,7 @@ from opendbc.car.ford.values import FordFlags
 from opendbc.car.gm.values import GMFlags
 from opendbc.car.honda.values import HondaFlags
 from opendbc.car.hyundai.values import HyundaiFlags
-from opendbc.car.rivian.values import RivianSafetyFlags
+from opendbc.car.rivian.values import RivianFlags, RivianSafetyFlags
 from opendbc.car.subaru.values import SubaruFlags
 from opendbc.car.toyota.values import ToyotaFlags
 from opendbc.car.volkswagen.values import VolkswagenFlags
@@ -182,6 +182,8 @@ def _initialize_rivian_stock_harness_long(CP: structs.CarParams, CP_SP: structs.
     return
   if CP_SP.flags & RivianFlagsSP.LONGITUDINAL_HARNESS_UPGRADE:
     return  # the harness is present; _get_params_sp already enabled openpilot longitudinal
+  if CP.flags & RivianFlags.GEN2:
+    return  # Gen 1 only, as upstream (opendbc #3805): stock-harness longitudinal is untested on Gen 2 trucks
   if str(params_dict.get("RivianStockHarnessLong", False)) not in ("1", "True"):
     return
 

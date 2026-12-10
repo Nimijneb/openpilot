@@ -335,14 +335,46 @@ class TestRivianTsrSpeedLimit(unittest.TestCase):
     cs.update_ext(ret, ret_sp, parsers)
     self.assertAlmostEqual(ret_sp.speedLimit, 100 * CV.KPH_TO_MS, delta=0.01)
 
-  def test_tsr_no_sign_or_sentinel_is_zero(self):
+  def _update(self, cs, parsers, gear=None):
+    ret, ret_sp = structs.CarState(), structs.CarStateSP()
+    if gear is not None:
+      ret.gearShifter = gear
+    cs.update_ext(ret, ret_sp, parsers)
+    return ret_sp.speedLimit
+
+  def test_tsr_no_sign_ever_is_zero(self):
     cs, parsers, bus = self._cs()
-    for limit in (0, 255):
+    for limit in (0, 254, 255):
       with self.subTest(limit=limit):
         self._frame(parsers, bus, limit, metric=False)
-        ret, ret_sp = structs.CarState(), structs.CarStateSP()
-        cs.update_ext(ret, ret_sp, parsers)
-        self.assertEqual(ret_sp.speedLimit, 0.)
+        self.assertEqual(self._update(cs, parsers), 0.)
+
+  def test_tsr_holds_last_sign(self):
+    """The ACM shows a sign for ~20 s and then sends 0 (and 254/255 are invalid): keep the last posted limit."""
+    from opendbc.car.common.conversions import Conversions as CV
+    cs, parsers, bus = self._cs()
+    self._frame(parsers, bus, 55, metric=False)
+    self._update(cs, parsers)
+    for limit in (0, 254, 255):
+      with self.subTest(limit=limit):
+        self._frame(parsers, bus, limit, metric=False)
+        self.assertAlmostEqual(self._update(cs, parsers), 55 * CV.MPH_TO_MS, delta=0.01)
+
+  def test_tsr_unlimited_clears(self):
+    cs, parsers, bus = self._cs()
+    self._frame(parsers, bus, 55, metric=False)
+    self._update(cs, parsers)
+    self._frame(parsers, bus, 253, metric=False)
+    self.assertEqual(self._update(cs, parsers), 0.)
+    self._frame(parsers, bus, 0, metric=False)
+    self.assertEqual(self._update(cs, parsers), 0.)
+
+  def test_tsr_park_clears(self):
+    cs, parsers, bus = self._cs()
+    self._frame(parsers, bus, 55, metric=False)
+    self._update(cs, parsers)
+    self._frame(parsers, bus, 0, metric=False)
+    self.assertEqual(self._update(cs, parsers, gear=structs.CarState.GearShifter.park), 0.)
 
 
 class TestRivianStockHarnessLongToggle(unittest.TestCase):
@@ -378,6 +410,20 @@ class TestRivianStockHarnessLongToggle(unittest.TestCase):
         # blind-spot still needs the harness's alt bus; radar tracks are native on bus 1
         self.assertFalse(has_bsm(cp, sp))
         self.assertFalse(cp.radarUnavailable)
+
+  def test_gen2_stays_off_without_harness(self):
+    """Gen 1 only, as upstream (opendbc #3805): Gen 2 has never been run without the longitudinal harness."""
+    from opendbc.car.rivian.interface import CarInterface
+    from opendbc.car.rivian.values import RivianFlags
+    from opendbc.sunnypilot.car.interfaces import _initialize_rivian_stock_harness_long
+
+    fingerprint = gen_empty_fingerprint()  # no 0x321 on bus 0 -> GEN2
+    cp = CarInterface.get_params(CAR.RIVIAN_R1, fingerprint, [], True, False, False)
+    sp = CarInterface.get_params_sp(cp, CAR.RIVIAN_R1, fingerprint, [], True, False, False)
+    self.assertTrue(cp.flags & RivianFlags.GEN2)
+    _initialize_rivian_stock_harness_long(cp, sp, {"RivianStockHarnessLong": "1", "AlphaLongitudinalEnabled": "1"})
+    self.assertFalse(cp.alphaLongitudinalAvailable)
+    self.assertFalse(cp.openpilotLongitudinalControl)
 
   def test_toggle_is_a_noop_with_the_harness(self):
     from opendbc.sunnypilot.car.interfaces import _initialize_rivian_stock_harness_long

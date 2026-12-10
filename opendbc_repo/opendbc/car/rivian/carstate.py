@@ -130,7 +130,8 @@ class CarState(CarStateBase, CarStateExt):
   def get_can_parsers(CP, CP_SP):
     return {
       Bus.pt: CANParser(DBC[CP.carFingerprint][Bus.pt], [], 0),
-      Bus.adas: CANParser(DBC[CP.carFingerprint][Bus.pt], [], 1),
+      # ACM_tsrCmd (sign recognition) is optional: not every truck/firmware sends it, so it can't fail canValid
+      Bus.adas: CANParser(DBC[CP.carFingerprint][Bus.pt], [("ACM_tsrCmd", float('nan'))], 1),
       Bus.cam: CANParser(DBC[CP.carFingerprint][Bus.pt], [], 2),
       Bus.main: refused_torque_parser(DBC[CP.carFingerprint][Bus.pt]),
       **CarStateExt.get_parser(CP, CP_SP),

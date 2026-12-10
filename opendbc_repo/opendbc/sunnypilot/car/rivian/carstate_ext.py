@@ -22,6 +22,10 @@ MIN_SET_SPEED = 20 * CV.MPH_TO_MS
 # A stalk-down tap counts as a decelCruise press (Speed Limit Assist's "deny this limit" button) only once
 # ACC has been on this long, so the tap that engages ACC never denies anything. 100 Hz frames.
 DENY_TAP_MIN_ACC_FRAMES = 50
+# ACM_tsrSpdDisClsMain: 1-252 a limit in cluster units, 0 no sign shown, 253 unlimited, 254/255 reserved/invalid.
+# Ported from EVPilot (evpilotgo/openpilot f0be6dd).
+TSR_SPEED_MAX = 252
+TSR_SPEED_UNLIMITED = 253
 
 
 class CarStateExt:
@@ -38,6 +42,7 @@ class CarStateExt:
     self.vdm_user_adas_request = 0
     self._lkas_pending = False
     self.acc_fault_recorder = AccFaultRecorder()
+    self.tsr_speed_limit = 0.  # m/s, last posted limit from the truck's sign recognition (held between signs)
     # lazy openpilot import: opendbc must stay importable standalone (safety test suite)
     from openpilot.common.params import Params
 
@@ -198,20 +203,21 @@ class CarStateExt:
 
     return button_events
 
-  def update_speed_limit(self, ret_sp: structs.CarStateSP, can_parsers: dict[StrEnum, CANParser]) -> None:
-    """The truck's forward-camera TSR limit (0x370 ACM_tsrCmd on the adas bus) is the "car"/vision source
-    for Speed Limit Assist. ACM_tsrSpdDisClsMain is the limit the cluster shows, in the cluster's units."""
+  def update_speed_limit(self, ret: structs.CarState, ret_sp: structs.CarStateSP, can_parsers: dict[StrEnum, CANParser]) -> None:
+    """The truck's forward-camera TSR limit (0x370 ACM_tsrCmd on the adas bus) is the "car"/vision source for Speed
+    Limit Assist. ACM_tsrSpdDisClsMain is the limit the cluster shows, in the cluster's units. The ACM shows a sign for
+    ~20 s and then sends 0, so the last limit is held until the next sign; it is cleared on 'unlimited' and in park."""
     if Bus.adas not in can_parsers:
       ret_sp.speedLimit = 0.
       return
     cp_adas = can_parsers[Bus.adas]
-    limit = int(cp_adas.vl["ACM_tsrCmd"]["ACM_tsrSpdDisClsMain"])
-    # 0 means no sign currently detected; >200 is a sentinel in the DBC's 0..255 range.
-    if not 0 < limit < 200:
-      ret_sp.speedLimit = 0.
-      return
-    metric = cp_adas.vl["Cluster"]["Cluster_Unit"] == 0
-    ret_sp.speedLimit = limit * (CV.KPH_TO_MS if metric else CV.MPH_TO_MS)
+    value = int(cp_adas.vl["ACM_tsrCmd"]["ACM_tsrSpdDisClsMain"])
+    if 1 <= value <= TSR_SPEED_MAX:
+      metric = cp_adas.vl["Cluster"]["Cluster_Unit"] == 0
+      self.tsr_speed_limit = value * (CV.KPH_TO_MS if metric else CV.MPH_TO_MS)
+    elif value == TSR_SPEED_UNLIMITED or ret.gearShifter == structs.CarState.GearShifter.park:
+      self.tsr_speed_limit = 0.
+    ret_sp.speedLimit = self.tsr_speed_limit
 
   def update_ext(self, ret: structs.CarState, ret_sp: structs.CarStateSP, can_parsers: dict[StrEnum, CANParser]) -> None:
     button_events = []
@@ -228,7 +234,7 @@ class CarStateExt:
       ret.cruiseState.speed = self.set_speed
 
     # Vision-based speed limit from the truck's own TSR camera; feeds Speed Limit Assist's "car" source.
-    self.update_speed_limit(ret_sp, can_parsers)
+    self.update_speed_limit(ret, ret_sp, can_parsers)
 
     # Blindspot indicators live on the alt bus, which only exists with the longitudinal harness.
     if self.CP_SP.flags & RivianFlagsSP.LONGITUDINAL_HARNESS_UPGRADE:
