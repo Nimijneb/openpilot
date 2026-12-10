@@ -114,10 +114,16 @@ class SpeedLimitAssist:
 
   @property
   def target_set_speed_confirmed(self) -> bool:
+    # Fork: on a stock-harness Rivian the comma cannot see the truck's cluster set speed, so skip the
+    # driver-confirmation step and apply the speed limit directly.
+    if self.CP.brand == 'rivian':
+      return True
     return bool(self.v_cruise_cluster_conv == self.target_set_speed_conv)
 
   @property
   def v_cruise_cluster_below_confirm_speed_threshold(self) -> bool:
+    if self.CP.brand == 'rivian':
+      return False  # the cluster set speed is not visible; nothing to confirm against
     return bool(self.v_cruise_cluster_conv < CONFIRM_SPEED_THRESHOLD[self.is_metric])
 
   def update_active_event(self, events_sp: EventsSP) -> None:
@@ -192,6 +198,8 @@ class SpeedLimitAssist:
 
   @property
   def apply_confirm_speed_threshold(self) -> bool:
+    if self.CP.brand == 'rivian':
+      return False  # no confirmation prompts on a stock-harness Rivian
     # below CST: always require user confirmation
     if self.v_cruise_cluster_below_confirm_speed_threshold:
       return True

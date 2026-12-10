@@ -184,19 +184,14 @@ class CarStateExt:
     button_events = []
 
     if self.CP.openpilotLongitudinalControl:
+      # Stalk set/resume handling reads the pt bus, so it works on the stock harness too; only the wheel
+      # +/− buttons and the distance scroll wheel need the longitudinal harness's extra alt bus. The stalk
+      # cap plus Speed Limit Assist (posted limits) bound the speed: no fixed max-speed pin.
       if self.CP_SP.flags & RivianFlagsSP.LONGITUDINAL_HARNESS_UPGRADE:
-        # Harness: wheel +/− buttons and the distance scroll wheel live on the extra alt bus, and the
-        # set speed follows them plus the ACC stalk.
         button_events.extend(self.update_harness_controls(can_parsers))
-        self._update_longitudinal_stalk(ret, can_parsers[Bus.pt])
-        self.set_speed = max(MIN_SET_SPEED, min(self.set_speed, MAX_SET_SPEED))
-        ret.cruiseState.speed = self.set_speed
-      else:
-        # Stock harness: the comma can't see the truck's steering wheel buttons, so pin the set speed at
-        # the cap. The truck's own ACC set speed (set by the stalk on engage and bumped with the truck's
-        # own wheel buttons) is the actual limit the VDM enforces; openpilot follows the model's speed up
-        # to that limit, and Speed Limit Assist can still lower the target for posted limits.
-        ret.cruiseState.speed = MAX_SET_SPEED
+      self._update_longitudinal_stalk(ret, can_parsers[Bus.pt])
+      self.set_speed = max(MIN_SET_SPEED, min(self.set_speed, MAX_SET_SPEED))
+      ret.cruiseState.speed = self.set_speed
 
     # Blindspot indicators live on the alt bus, which only exists with the longitudinal harness.
     if self.CP_SP.flags & RivianFlagsSP.LONGITUDINAL_HARNESS_UPGRADE:

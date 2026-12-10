@@ -50,11 +50,11 @@ class RivianSettings(BrandSettings):
     self.stock_harness_long = toggle_item_sp(
       lambda: tr("openpilot Longitudinal on the Stock Harness (Beta)"),
       description=lambda: tr(
-        "Drives acceleration and braking with openpilot without the Xnor longitudinal harness. The comma can't "
-        "see the wheel + and - buttons, so its set speed stays pinned at the 85 mph cap and the truck's own ACC "
-        "buttons set the actual speed limit: brake to slow, accelerate to go faster. Blind-spot monitoring stays "
-        "unavailable, and the truck's own ACC cancel path is shared, so keep a foot ready to brake. Requires "
-        "openpilot longitudinal control to be enabled. Takes effect after changing from OffRoad to OnRoad."
+        "Drives acceleration and braking with openpilot without the Xnor longitudinal harness. The stock "
+        "harness has no wheel + and - buttons, so tap the ACC stalk to set the speed cap to your current "
+        "speed; posted speed limits are then followed automatically. Blind-spot monitoring stays unavailable, "
+        "and the truck's own ACC cancel path is shared, so keep a foot ready to brake. Requires openpilot "
+        "longitudinal control to be enabled. Takes effect after changing from OffRoad to OnRoad."
       ),
       param="RivianStockHarnessLong",
     )
