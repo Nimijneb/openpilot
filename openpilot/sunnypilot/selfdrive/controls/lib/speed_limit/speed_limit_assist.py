@@ -45,6 +45,14 @@ CRUISE_BUTTONS_PLUS = (ButtonType.accelCruise, ButtonType.resumeCruise)
 CRUISE_BUTTONS_MINUS = (ButtonType.decelCruise, ButtonType.setCruise)
 CRUISE_BUTTON_CONFIRM_HOLD = 0.5  # secs.
 
+# Fork: deny a posted-limit change on a stock-harness Rivian. A stalk-down tap (decelCruise) within
+# DENY_WINDOW of a new limit keeps the previous limit until the posted limit changes again; a
+# stalk-up (accelCruise) release takes the denied limit after all. Rivian only: on other brands
+# decelCruise is the button that *confirms* a lower limit, so it cannot also deny one.
+DENY_WINDOW = 10.  # secs.
+DENY_BUTTONS = (ButtonType.decelCruise,)
+UNDENY_BUTTONS = (ButtonType.accelCruise,)
+
 
 class SpeedLimitAssist:
   _speed_limit_final_last: float
@@ -92,7 +100,15 @@ class SpeedLimitAssist:
     self._plus_hold = 0.
     self._minus_hold = 0.
     self._release_toggle_prev = 0
-    self._deny_speed_change = False  # When True, deny vision speed limit changes
+
+    # Deny state (see DENY_WINDOW)
+    self._deny_request = False
+    self._undeny_request = False
+    self._raw_limit_prev = 0.
+    self._limit_before_change = 0.
+    self._limit_change_frame = -1
+    self._denied_limit = 0.
+    self._held_limit = 0.
 
     # TODO-SP: SLA's own output_a_target for planner
     # Solution functions mapped to respective states
@@ -153,16 +169,7 @@ class SpeedLimitAssist:
       set_speed_limit_assist_availability(self.CP, self.CP_SP, self.params)
       self.enabled = self.params.get("SpeedLimitMode", return_default=True) == Mode.assist
 
-  def update_buttons(self, release_toggle: int, buttons_pressed: int = 0) -> None:
-    """Fed only from selfdriveStateSP (plannerd). Do not call with synthetic values: the release
-    edge is derived from the previous toggle, so a fake call would register phantom releases."""
-    # Right stalk DOWN (decelCruise) denies a speed limit change; UP (accelCruise) accepts it.
-    # Bits are indexed by ButtonType, as set by ButtonStateTracker.
-    if (buttons_pressed >> ButtonType.decelCruise) & 1:
-      self._deny_speed_change = True
-    elif (buttons_pressed >> ButtonType.accelCruise) & 1:
-      self._deny_speed_change = False
-
+  def update_buttons(self, release_toggle: int) -> None:
     released = self._release_toggle_prev ^ release_toggle
     self._release_toggle_prev = release_toggle
     if not released:
@@ -172,6 +179,46 @@ class SpeedLimitAssist:
       self._plus_hold = max(self._plus_hold, now + CRUISE_BUTTON_CONFIRM_HOLD)
     if any((released >> b) & 1 for b in CRUISE_BUTTONS_MINUS):
       self._minus_hold = max(self._minus_hold, now + CRUISE_BUTTON_CONFIRM_HOLD)
+
+    # consumed by the next update() (plannerd polls buttons faster than modelV2 arrives)
+    if any((released >> b) & 1 for b in DENY_BUTTONS):
+      self._deny_request = True
+    if any((released >> b) & 1 for b in UNDENY_BUTTONS):
+      self._undeny_request = True
+
+  @property
+  def deny_supported(self) -> bool:
+    return self.CP.brand == 'rivian'
+
+  @property
+  def speed_limit_denied(self) -> bool:
+    return self._denied_limit > 0.
+
+  def _apply_deny(self, speed_limit_final_last: float) -> float:
+    """Returns the limit SLA should drive to: the held previous limit while a change is denied."""
+    deny, undeny = self._deny_request, self._undeny_request
+    self._deny_request = self._undeny_request = False
+    if not self.deny_supported:
+      return speed_limit_final_last
+
+    limit = speed_limit_final_last
+    if abs(limit - self._raw_limit_prev) > 0.1:
+      self._limit_before_change = self._raw_limit_prev
+      self._limit_change_frame = self.frame
+      self._raw_limit_prev = limit
+
+    # a posted limit other than the denied one ends the deny
+    if self.speed_limit_denied and abs(limit - self._denied_limit) > 0.1:
+      self._denied_limit = 0.
+
+    if undeny:
+      self._denied_limit = 0.
+    elif deny and self.is_enabled and limit > 0. and self._limit_before_change > 0. and \
+         self._limit_change_frame >= 0 and (self.frame - self._limit_change_frame) * DT_MDL <= DENY_WINDOW:
+      self._denied_limit = limit
+      self._held_limit = self._limit_before_change
+
+    return self._held_limit if self.speed_limit_denied else limit
 
   def _get_button_release(self, req_plus: bool, req_minus: bool) -> bool:
     now = time.monotonic()
@@ -265,7 +312,7 @@ class SpeedLimitAssist:
         if self.state == SpeedLimitAssistState.active:
           if self.v_cruise_cluster_changed:
             self.state = SpeedLimitAssistState.inactive
-          elif self.speed_limit_changed and self.apply_confirm_speed_threshold and not self._deny_speed_change:
+          elif self.speed_limit_changed and self.apply_confirm_speed_threshold:
             self.state = SpeedLimitAssistState.preActive
             self.pre_active_timer = int(PRE_ACTIVE_GUARD_PERIOD[self.pcm_op_long] / DT_MDL)
           elif self._has_speed_limit and self.v_offset < LIMIT_SPEED_OFFSET_TH:
@@ -275,7 +322,7 @@ class SpeedLimitAssist:
         elif self.state == SpeedLimitAssistState.adapting:
           if self.v_cruise_cluster_changed:
             self.state = SpeedLimitAssistState.inactive
-          elif self.speed_limit_changed and self.apply_confirm_speed_threshold and not self._deny_speed_change:
+          elif self.speed_limit_changed and self.apply_confirm_speed_threshold:
             self.state = SpeedLimitAssistState.preActive
             self.pre_active_timer = int(PRE_ACTIVE_GUARD_PERIOD[self.pcm_op_long] / DT_MDL)
           elif self.v_offset >= LIMIT_SPEED_OFFSET_TH:
@@ -285,18 +332,16 @@ class SpeedLimitAssist:
         elif self.state == SpeedLimitAssistState.pending:
           if self.target_set_speed_confirmed:
             self._update_confirmed_state()
-          elif self.speed_limit_changed and not self._deny_speed_change:
+          elif self.speed_limit_changed:
             self.state = SpeedLimitAssistState.preActive
             self.pre_active_timer = int(PRE_ACTIVE_GUARD_PERIOD[self.pcm_op_long] / DT_MDL)
 
         # PRE_ACTIVE
         elif self.state == SpeedLimitAssistState.preActive:
           if self.target_set_speed_confirmed:
-            self._deny_speed_change = False  # Reset deny flag when confirmed
             self._update_confirmed_state()
           elif self.pre_active_timer <= 0:
             # Timeout - session ended
-            self._deny_speed_change = False  # Reset deny flag on timeout
             self.state = SpeedLimitAssistState.inactive
 
         # INACTIVE
@@ -339,29 +384,25 @@ class SpeedLimitAssist:
           if self.v_cruise_cluster_changed:
             self.state = SpeedLimitAssistState.inactive
 
-          elif self.speed_limit_changed and self.apply_confirm_speed_threshold and not self._deny_speed_change:
+          elif self.speed_limit_changed and self.apply_confirm_speed_threshold:
             self.state = SpeedLimitAssistState.preActive
             self.pre_active_timer = int(PRE_ACTIVE_GUARD_PERIOD[self.pcm_op_long] / DT_MDL)
 
         # PRE_ACTIVE
         elif self.state == SpeedLimitAssistState.preActive:
           if self._update_non_pcm_long_confirmed_state():
-            self._deny_speed_change = False  # Reset deny flag when confirmed
             self.state = SpeedLimitAssistState.active
           elif self.pre_active_timer <= 0:
             # Timeout - session ended
-            self._deny_speed_change = False  # Reset deny flag on timeout
             self.state = SpeedLimitAssistState.inactive
 
         # INACTIVE
         elif self.state == SpeedLimitAssistState.inactive:
-          if self.speed_limit_changed and not self._deny_speed_change:
+          if self.speed_limit_changed:
             self.state = SpeedLimitAssistState.preActive
             self.pre_active_timer = int(PRE_ACTIVE_GUARD_PERIOD[self.pcm_op_long] / DT_MDL)
           elif self._update_non_pcm_long_confirmed_state():
             self.state = SpeedLimitAssistState.active
-          elif self.state != SpeedLimitAssistState.preActive:  # Reset deny flag when leaving preActive
-            self._deny_speed_change = False
 
     # DISABLED
     elif self.state == SpeedLimitAssistState.disabled:
@@ -411,10 +452,10 @@ class SpeedLimitAssist:
 
     self._has_speed_limit = has_speed_limit
     self._speed_limit = speed_limit
-    self._speed_limit_final_last = speed_limit_final_last
     self._distance = distance
 
     self.update_params()
+    self._speed_limit_final_last = self._apply_deny(speed_limit_final_last)
     self.update_calculations(v_cruise_cluster)
 
     self._state_prev = self.state
