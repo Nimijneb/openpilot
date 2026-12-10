@@ -24,7 +24,7 @@ from openpilot.sunnypilot.selfdrive.car import interfaces as sunnypilot_interfac
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit import PCM_LONG_REQUIRED_MAX_SET_SPEED
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.common import Mode
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_assist import SpeedLimitAssist, \
-  PRE_ACTIVE_GUARD_PERIOD, ACTIVE_STATES, CRUISE_BUTTON_CONFIRM_HOLD
+  PRE_ACTIVE_GUARD_PERIOD, ACTIVE_STATES, CRUISE_BUTTON_CONFIRM_HOLD, DENY_WINDOW
 from openpilot.sunnypilot.selfdrive.selfdrived.button_state_tracker import ButtonStateTracker
 from openpilot.sunnypilot.selfdrive.selfdrived.events import EventsSP
 from openpilot.common.test import OpenpilotTestCase
@@ -98,12 +98,12 @@ class TestSpeedLimitAssist(OpenpilotTestCase):
     assert not self.sla.is_active
     assert V_CRUISE_UNSET == self.sla.get_v_target_from_control()
 
-  @parameterized.expand([RIVIAN.RIVIAN_R1, TESLA.TESLA_MODEL_Y], names=["car_name"])
+  @parameterized.expand([TESLA.TESLA_MODEL_Y], names=["car_name"])
   def test_disallowed_brands(self, car_name):
     """
       Speed Limit Assist is disabled for the following brands and conditions:
       - All Tesla and is a release branch;
-      - All Rivian
+      (Fork: Rivian is allowed, see set_speed_limit_assist_availability)
     """
     self.car_name = car_name
     self.openpilot_setup_method()  # rebuild the platform for this brand
@@ -362,7 +362,7 @@ class TestButtonStateTrackerSLAIntegration(OpenpilotTestCase):
       self._make_cs([ButtonEvent(type=ButtonType.accelCruise, pressed=True)]),
       self._make_cs([ButtonEvent(type=ButtonType.accelCruise, pressed=False)]),
     ])
-    self.sla.update_buttons(self.tracker.release_toggle, self.tracker.pressed)
+    self.sla.update_buttons(self.tracker.release_toggle)
     assert self.sla._get_button_release(req_plus=True, req_minus=False)
 
     # Planner frames run between polls with no new button activity: no phantom release may appear
@@ -370,25 +370,103 @@ class TestButtonStateTrackerSLAIntegration(OpenpilotTestCase):
     for _ in range(3):
       self.sla.update(True, False, SPEED_LIMITS['city'], 0, SPEED_LIMITS['highway'], SPEED_LIMITS['city'],
                       SPEED_LIMITS['city'], True, 0, events_sp)
-      self.sla.update_buttons(self.tracker.release_toggle, self.tracker.pressed)
+      self.sla.update_buttons(self.tracker.release_toggle)
       assert not self.sla._get_button_release(req_plus=True, req_minus=False)
       assert not self.sla._get_button_release(req_plus=False, req_minus=True)
 
-  def test_deny_speed_change_buttons(self) -> None:
-    # Left blinker (bit 1) and unknown (bit 0) must not toggle the deny flag
-    self._run_ctrl_frames([self._make_cs([ButtonEvent(type=ButtonType.leftBlinker, pressed=True)])])
-    self.sla.update_buttons(self.tracker.release_toggle, self.tracker.pressed)
-    assert not self.sla._deny_speed_change
 
-    # Holding decelCruise denies, even before any release is seen
-    self._run_ctrl_frames([self._make_cs([ButtonEvent(type=ButtonType.decelCruise, pressed=True)])])
-    self.sla.update_buttons(self.tracker.release_toggle, self.tracker.pressed)
-    assert self.sla._deny_speed_change
+class TestSpeedLimitDenyRivian(OpenpilotTestCase):
+  """Fork: a stalk-down tap (decelCruise release) shortly after a posted-limit change keeps the old limit."""
 
-    # accelCruise accepts
-    self._run_ctrl_frames([
-      self._make_cs([ButtonEvent(type=ButtonType.decelCruise, pressed=False)]),
-      self._make_cs([ButtonEvent(type=ButtonType.accelCruise, pressed=True)]),
-    ])
-    self.sla.update_buttons(self.tracker.release_toggle, self.tracker.pressed)
-    assert not self.sla._deny_speed_change
+  def setup_method(self):
+    self.tracker = ButtonStateTracker()
+    self.params = Params()
+    self.params.put("SpeedLimitMode", int(Mode.assist), block=True)
+    self.params.put_bool("IsMetric", False, block=True)
+    self.params.put("SpeedLimitOffsetType", 0, block=True)
+    self.params.put("SpeedLimitValueOffset", 0, block=True)
+    self.events_sp = EventsSP()
+
+    CarInterface = interfaces[self.car_name]
+    CP = CarInterface.get_non_essential_params(self.car_name)
+    CP.openpilotLongitudinalControl = True
+    CP_SP = CarInterface.get_non_essential_params_sp(CP, self.car_name)
+    self.sla = SpeedLimitAssist(CP, CP_SP)
+    self.sla.update_buttons(self.tracker.release_toggle)
+
+  car_name = RIVIAN.RIVIAN_R1
+
+  def _step(self, limit, frames=1, v_ego=None):
+    v_ego = limit if v_ego is None else v_ego
+    for _ in range(frames):
+      self.sla.update(True, False, v_ego, 0, SPEED_LIMITS['freeway'], limit, limit, True, 0, self.events_sp)
+
+  def _tap(self, button_type):
+    for pressed in (True, False):
+      self.tracker.update(car.CarState(buttonEvents=[ButtonEvent(type=button_type, pressed=pressed)]))
+    self.sla.update_buttons(self.tracker.release_toggle)
+
+  def _drive_at(self, limit):
+    self._step(limit, frames=int(2 / DT_MDL))
+    assert self.sla.is_enabled
+    assert self.sla.output_v_target == limit
+
+  def test_deny_keeps_previous_limit(self):
+    self._drive_at(SPEED_LIMITS['highway'])
+    self._step(SPEED_LIMITS['city'], frames=5, v_ego=SPEED_LIMITS['highway'])
+    assert self.sla.output_v_target == SPEED_LIMITS['city']
+
+    self._tap(ButtonType.decelCruise)
+    self._step(SPEED_LIMITS['city'], frames=int(30 / DT_MDL), v_ego=SPEED_LIMITS['highway'])
+    assert self.sla.speed_limit_denied
+    assert self.sla.output_v_target == SPEED_LIMITS['highway']
+
+  def test_next_posted_limit_ends_deny(self):
+    self._drive_at(SPEED_LIMITS['highway'])
+    self._step(SPEED_LIMITS['city'], frames=5)
+    self._tap(ButtonType.decelCruise)
+    self._step(SPEED_LIMITS['city'])
+    assert self.sla.output_v_target == SPEED_LIMITS['highway']
+
+    self._step(SPEED_LIMITS['freeway'])
+    assert not self.sla.speed_limit_denied
+    assert self.sla.output_v_target == SPEED_LIMITS['freeway']
+
+  def test_accel_undoes_deny(self):
+    self._drive_at(SPEED_LIMITS['highway'])
+    self._step(SPEED_LIMITS['city'], frames=5)
+    self._tap(ButtonType.decelCruise)
+    self._step(SPEED_LIMITS['city'])
+    assert self.sla.speed_limit_denied
+
+    self._tap(ButtonType.accelCruise)
+    self._step(SPEED_LIMITS['city'])
+    assert not self.sla.speed_limit_denied
+    assert self.sla.output_v_target == SPEED_LIMITS['city']
+
+  def test_tap_after_window_does_nothing(self):
+    self._drive_at(SPEED_LIMITS['highway'])
+    self._step(SPEED_LIMITS['city'], frames=int((DENY_WINDOW + 1) / DT_MDL))
+    self._tap(ButtonType.decelCruise)
+    self._step(SPEED_LIMITS['city'])
+    assert not self.sla.speed_limit_denied
+    assert self.sla.output_v_target == SPEED_LIMITS['city']
+
+  def test_left_blinker_does_not_deny(self):
+    self._drive_at(SPEED_LIMITS['highway'])
+    self._step(SPEED_LIMITS['city'], frames=5)
+    self._tap(ButtonType.leftBlinker)
+    self._tap(ButtonType.unknown)
+    self._step(SPEED_LIMITS['city'])
+    assert not self.sla.speed_limit_denied
+
+  def test_deny_is_rivian_only(self):
+    """On other brands decelCruise confirms a lower limit, so it must not deny one."""
+    self.car_name = DEFAULT_CAR
+    self.openpilot_setup_method()
+    self.sla.state = SpeedLimitAssistState.active
+    self._step(SPEED_LIMITS['highway'], frames=5)
+    self._step(SPEED_LIMITS['city'], frames=5)
+    self._tap(ButtonType.decelCruise)
+    self._step(SPEED_LIMITS['city'])
+    assert not self.sla.speed_limit_denied

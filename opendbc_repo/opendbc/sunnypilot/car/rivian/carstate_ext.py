@@ -19,6 +19,9 @@ ButtonType = structs.CarState.ButtonEvent.Type
 
 MAX_SET_SPEED = 85 * CV.MPH_TO_MS
 MIN_SET_SPEED = 20 * CV.MPH_TO_MS
+# A stalk-down tap counts as a decelCruise press (Speed Limit Assist's "deny this limit" button) only once
+# ACC has been on this long, so the tap that engages ACC never denies anything. 100 Hz frames.
+DENY_TAP_MIN_ACC_FRAMES = 50
 
 
 class CarStateExt:
@@ -46,6 +49,7 @@ class CarStateExt:
     self._prev_stalk_down2: bool = False
     self._prev_stalk_down: bool = False
     self._frames_since_acc_on: int = 0
+    self._deny_tap: bool = False
 
   def update_stalk_controls(self, ret: structs.CarState, can_parsers: dict[StrEnum, CANParser]) -> list:
     cp = can_parsers[Bus.pt]
@@ -82,7 +86,7 @@ class CarStateExt:
     self.vdm_user_adas_request = vdm
     return button_events
 
-  def _update_longitudinal_stalk(self, ret: structs.CarState, cp) -> None:
+  def _update_longitudinal_stalk(self, ret: structs.CarState, cp) -> list:
     # VDM_UserAdasRequest: 0=IDLE, 1=UP_1, 2=UP_2, 3=DOWN_1, 4=DOWN_2
     vdm_request = int(cp.vl["VDM_AdasSts"]["VDM_UserAdasRequest"])
     stalk_down2 = vdm_request == 4
@@ -119,6 +123,18 @@ class CarStateExt:
       # Mimic Rivian ACC: tapping stalk down snaps set speed to current speed (never decreases)
       self.set_speed = max(self.set_speed, ret.vEgoCluster)
 
+    # A DOWN_1 tap while ACC is already on is reported as a decelCruise press + release on the tap's release,
+    # so Speed Limit Assist can deny a just-posted limit. A press that reaches DOWN_2 (resume) is not a tap.
+    button_events = []
+    if stalk_down and not self._prev_stalk_down:
+      self._deny_tap = ret.cruiseState.enabled and self._frames_since_acc_on >= DENY_TAP_MIN_ACC_FRAMES
+    if stalk_down2 or not ret.cruiseState.enabled:
+      self._deny_tap = False
+    if not stalk_down and self._prev_stalk_down and self._deny_tap:
+      button_events.append(structs.CarState.ButtonEvent(pressed=True, type=ButtonType.decelCruise))
+      button_events.append(structs.CarState.ButtonEvent(pressed=False, type=ButtonType.decelCruise))
+      self._deny_tap = False
+
     self._prev_cruise_enabled = ret.cruiseState.enabled
     self._prev_stalk_down2 = stalk_down2
     self._prev_stalk_down = stalk_down
@@ -137,6 +153,8 @@ class CarStateExt:
       self.last_active_set_speed = None
       self._resume_eligible = False
       self._resume_acc_counter = 0
+
+    return button_events
 
   def update_harness_controls(self, can_parsers: dict[StrEnum, CANParser]) -> list:
     """Wheel +/− buttons and the distance scroll wheel live on the harness's extra alt bus."""
@@ -205,7 +223,7 @@ class CarStateExt:
       # (map/vision) set the speed, with this stalk speed kept as the fallback when no limit is available.
       if self.CP_SP.flags & RivianFlagsSP.LONGITUDINAL_HARNESS_UPGRADE:
         button_events.extend(self.update_harness_controls(can_parsers))
-      self._update_longitudinal_stalk(ret, can_parsers[Bus.pt])
+      button_events.extend(self._update_longitudinal_stalk(ret, can_parsers[Bus.pt]))
       self.set_speed = max(MIN_SET_SPEED, min(self.set_speed, MAX_SET_SPEED))
       ret.cruiseState.speed = self.set_speed
 
