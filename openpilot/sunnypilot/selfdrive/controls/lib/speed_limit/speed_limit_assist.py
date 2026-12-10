@@ -136,6 +136,10 @@ class SpeedLimitAssist:
 
   @property
   def v_cruise_cluster_changed(self) -> bool:
+    # Fork: on a Rivian the stalk set speed is only a fallback, and a stalk-down tap bumps it to the current speed.
+    # That must never read as the driver taking over, or the tap that should keep the held limit switches assist off.
+    if self.CP.brand == 'rivian':
+      return False
     return bool(self.v_cruise_cluster_conv != self.prev_v_cruise_cluster_conv)
 
   @property

@@ -548,6 +548,20 @@ class TestSpeedLimitDenyRivian(OpenpilotTestCase):
     assert not self.sla.speed_limit_pending
     assert self.sla.output_v_target == SPEED_LIMITS['city']
 
+  def test_stalk_set_speed_change_does_not_switch_assist_off(self):
+    # a stalk-down tap bumps the (fallback) stalk set speed to the current speed; that must not read as the driver taking over
+    self._drive_at(SPEED_LIMITS['highway'])
+    self._step(SPEED_LIMITS['city'], frames=int(2 / DT_MDL), v_ego=SPEED_LIMITS['highway'])
+    assert self.sla.speed_limit_pending
+    for _ in range(3):
+      self.sla.update(True, False, SPEED_LIMITS['highway'], 0, SPEED_LIMITS['freeway'] * 0.5, SPEED_LIMITS['city'],
+                      SPEED_LIMITS['city'], True, 0, self.events_sp)
+    assert self.sla.is_enabled
+    self._tap(ButtonType.decelCruise)
+    self._step(SPEED_LIMITS['city'], frames=int(1 / DT_MDL), v_ego=SPEED_LIMITS['highway'])
+    assert self.sla.speed_limit_denied
+    assert self.sla.output_v_target == SPEED_LIMITS['highway']
+
   def test_left_blinker_does_not_deny(self):
     self._drive_at(SPEED_LIMITS['highway'])
     self._step(SPEED_LIMITS['city'], frames=5)

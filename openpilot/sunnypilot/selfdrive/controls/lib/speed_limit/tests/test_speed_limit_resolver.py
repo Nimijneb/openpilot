@@ -10,6 +10,7 @@ import time
 from openpilot.common.parameterized import parameterized
 
 from openpilot.cereal import custom
+from openpilot.common.realtime import DT_MDL
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit import LIMIT_MAX_MAP_DATA_AGE
 
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_resolver import SpeedLimitResolver, ALL_SOURCES
@@ -109,6 +110,22 @@ class TestSpeedLimitResolverValidation(OpenpilotTestCase):
     resolver.update(minimum_speed_limit, sm_mock)
     assert resolver.speed_limit == minimum_speed_limit
     assert resolver.source == socket_to_source[minimum_key]
+
+  def test_stale_car_limit_defers_to_map_in_combined(self, resolver_class, mocker):
+    resolver = resolver_class()
+    resolver.policy = Policy.combined
+    resolver.update_params = lambda: None  # keep the policy set above
+    sm_mock = setup_sm_mock(mocker)
+    sm_mock['carStateSP'].speedLimit = 20.   # held camera sign, lower than the map
+    sm_mock['liveMapDataSP'].speedLimit = 33.
+    resolver.update(10., sm_mock)
+    assert resolver.source == SpeedLimitSource.car and resolver.speed_limit == 20.   # fresh sign: lower of the two
+    for _ in range(int(31 / DT_MDL)):
+      resolver.update(10., sm_mock)
+    assert resolver.source == SpeedLimitSource.map and resolver.speed_limit == 33.   # stale sign: trust the map
+    sm_mock['carStateSP'].speedLimit = 25.   # a new sign is trusted again
+    resolver.update(10., sm_mock)
+    assert resolver.source == SpeedLimitSource.car and resolver.speed_limit == 25.
 
   @parametrized_policies
   def test_parser(self, resolver_class, policy, sm_key, function_key, mocker):
