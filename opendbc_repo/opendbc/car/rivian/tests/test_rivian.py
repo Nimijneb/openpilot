@@ -270,5 +270,121 @@ class TestRivianHarnessEligibility(unittest.TestCase):
               })
               parsers[Bus.alt].update([(1_000_000_000 + frame * 10_000_000, [message])])
             ret = structs.CarState()
-            cs.update_ext(ret, parsers)
+            ret_sp = structs.CarStateSP()
+            cs.update_ext(ret, ret_sp, parsers)
             self.assertEqual((ret.leftBlindspot, ret.rightBlindspot), (left, right) if harness else (False, False))
+
+
+class TestRivianTsrSpeedLimit(unittest.TestCase):
+  """The truck's own forward-camera TSR limit (0x370 on the adas bus) is fed into Speed Limit Assist's
+  'car' source. ACM_tsrSpdDisClsMain is the posted limit in the cluster's units (mph or kph)."""
+
+  @staticmethod
+  def _cs():
+    from opendbc.car import Bus
+    from opendbc.car.rivian.carstate import CarState
+    from opendbc.car.rivian.interface import CarInterface
+    from opendbc.sunnypilot.car.rivian.carstate_ext import CarStateExt
+
+    class DisabledParams:
+      def get_bool(self, key):
+        return False
+
+    params_module = types.ModuleType('openpilot.common.params')
+    params_module.Params = DisabledParams
+    fingerprint = gen_empty_fingerprint()
+    cp = CarInterface.get_params(CAR.RIVIAN_R1, fingerprint, [], True, False, False)
+    sp = CarInterface.get_params_sp(cp, CAR.RIVIAN_R1, fingerprint, [], True, False, False)
+    with mock.patch.dict(sys.modules, {'openpilot.common.params': params_module}):
+      cs = CarStateExt(cp, sp)
+    parsers = CarState.get_can_parsers(cp, sp)
+    return cs, parsers, Bus.adas
+
+  def _frame(self, parsers, bus, limit, metric):
+    from opendbc.can import CANPacker
+    from opendbc.car import Bus
+    from opendbc.car.rivian.values import DBC
+    # The adas bus shares the primary-actuator DBC with the pt bus.
+    packer = CANPacker(DBC[CAR.RIVIAN_R1][Bus.pt])
+    tsr = packer.make_can_msg('ACM_tsrCmd', 1, {
+      'ACM_tsrSpdDisClsMain': limit,
+      'ACM_tsrStatus': 1,
+    })
+    cluster = packer.make_can_msg('Cluster', 1, {
+      'Cluster_Unit': 0 if metric else 1,
+      'Cluster_VehicleSpeed': 65,
+    })
+    # Accessing vl registers the messages with the parser (as CS.update does on the first real frame).
+    parsers[bus].vl['ACM_tsrCmd']
+    parsers[bus].vl['Cluster']
+    parsers[bus].update([(1_000_000_000, [tsr, cluster])])
+
+  def test_tsr_limit_imperial(self):
+    from opendbc.car.common.conversions import Conversions as CV
+    cs, parsers, bus = self._cs()
+    self._frame(parsers, bus, 65, metric=False)
+    ret, ret_sp = structs.CarState(), structs.CarStateSP()
+    cs.update_ext(ret, ret_sp, parsers)
+    self.assertAlmostEqual(ret_sp.speedLimit, 65 * CV.MPH_TO_MS, delta=0.01)
+
+  def test_tsr_limit_metric(self):
+    from opendbc.car.common.conversions import Conversions as CV
+    cs, parsers, bus = self._cs()
+    self._frame(parsers, bus, 100, metric=True)
+    ret, ret_sp = structs.CarState(), structs.CarStateSP()
+    cs.update_ext(ret, ret_sp, parsers)
+    self.assertAlmostEqual(ret_sp.speedLimit, 100 * CV.KPH_TO_MS, delta=0.01)
+
+  def test_tsr_no_sign_or_sentinel_is_zero(self):
+    cs, parsers, bus = self._cs()
+    for limit in (0, 255):
+      with self.subTest(limit=limit):
+        self._frame(parsers, bus, limit, metric=False)
+        ret, ret_sp = structs.CarState(), structs.CarStateSP()
+        cs.update_ext(ret, ret_sp, parsers)
+        self.assertEqual(ret_sp.speedLimit, 0.)
+
+
+class TestRivianStockHarnessLongToggle(unittest.TestCase):
+  """openpilot longitudinal on the stock harness is opt-in: a leftover AlphaLongitudinalEnabled alone must not
+  turn it on (see test_harness_only_bsm_and_longitudinal), and the harness path must keep working unchanged."""
+
+  @staticmethod
+  def _cp(harness: bool):
+    from opendbc.car.rivian.interface import CarInterface
+    fingerprint = gen_empty_fingerprint()
+    fingerprint[0][0x321] = 7
+    if harness:
+      fingerprint[1][0x131a] = 8
+    cp = CarInterface.get_params(CAR.RIVIAN_R1, fingerprint, [], True, False, False)
+    sp = CarInterface.get_params_sp(cp, CAR.RIVIAN_R1, fingerprint, [], True, False, False)
+    return cp, sp
+
+  def test_toggle_enables_openpilot_long_without_harness(self):
+    from opendbc.car.rivian.values import RivianSafetyFlags
+    from opendbc.sunnypilot.car.interfaces import _initialize_rivian_stock_harness_long, has_bsm
+
+    for toggle, alpha_long in ((True, True), (True, False), (False, True), (False, False)):
+      with self.subTest(toggle=toggle, alpha_long=alpha_long):
+        cp, sp = self._cp(harness=False)
+        _initialize_rivian_stock_harness_long(cp, sp, {
+          "RivianStockHarnessLong": "1" if toggle else "0",
+          "AlphaLongitudinalEnabled": "1" if alpha_long else "0",
+        })
+        # opting in makes long available (the alpha toggle becomes visible), but it only engages with both toggles on
+        self.assertEqual(cp.alphaLongitudinalAvailable, toggle)
+        self.assertEqual(cp.openpilotLongitudinalControl, toggle and alpha_long)
+        self.assertEqual(bool(cp.safetyConfigs[0].safetyParam & RivianSafetyFlags.LONG_CONTROL), toggle and alpha_long)
+        # blind-spot still needs the harness's alt bus; radar tracks are native on bus 1
+        self.assertFalse(has_bsm(cp, sp))
+        self.assertFalse(cp.radarUnavailable)
+
+  def test_toggle_is_a_noop_with_the_harness(self):
+    from opendbc.sunnypilot.car.interfaces import _initialize_rivian_stock_harness_long
+
+    cp, sp = self._cp(harness=True)
+    _initialize_rivian_stock_harness_long(cp, sp, {
+      "RivianStockHarnessLong": "0",
+      "AlphaLongitudinalEnabled": "1",
+    })
+    self.assertTrue(cp.openpilotLongitudinalControl)
