@@ -24,7 +24,7 @@ from openpilot.sunnypilot.selfdrive.car import interfaces as sunnypilot_interfac
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit import PCM_LONG_REQUIRED_MAX_SET_SPEED
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.common import Mode
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_assist import SpeedLimitAssist, \
-  PRE_ACTIVE_GUARD_PERIOD, ACTIVE_STATES, CRUISE_BUTTON_CONFIRM_HOLD, DENY_WINDOW
+  PRE_ACTIVE_GUARD_PERIOD, ACTIVE_STATES, CRUISE_BUTTON_CONFIRM_HOLD, DENY_WINDOW, DROP_GRACE_PERIOD
 from openpilot.sunnypilot.selfdrive.selfdrived.button_state_tracker import ButtonStateTracker
 from openpilot.sunnypilot.selfdrive.selfdrived.events import EventsSP
 from openpilot.common.test import OpenpilotTestCase
@@ -33,6 +33,7 @@ ButtonEvent = car.CarState.ButtonEvent
 ButtonType = car.CarState.ButtonEvent.Type
 
 SpeedLimitAssistState = custom.LongitudinalPlanSP.SpeedLimit.AssistState
+EventNameSP = custom.OnroadEventSP.EventName
 
 ALL_STATES = tuple(SpeedLimitAssistState.schema.enumerants.values())
 
@@ -411,13 +412,70 @@ class TestSpeedLimitDenyRivian(OpenpilotTestCase):
     assert self.sla.is_enabled
     assert self.sla.output_v_target == limit
 
-  def test_deny_keeps_previous_limit(self):
+  def _event_names(self):
+    return set(self.events_sp.names)
+
+  def _step_events(self, limit, v_ego=None):
+    self.events_sp.clear()
+    self._step(limit, v_ego=v_ego)
+    return self._event_names()
+
+  def test_lower_limit_waits_out_grace_period(self):
     self._drive_at(SPEED_LIMITS['highway'])
-    self._step(SPEED_LIMITS['city'], frames=5, v_ego=SPEED_LIMITS['highway'])
+    self._step(SPEED_LIMITS['city'], frames=int((DROP_GRACE_PERIOD - 0.5) / DT_MDL), v_ego=SPEED_LIMITS['highway'])
+    assert self.sla.speed_limit_pending
+    assert self.sla.pending_limit == SPEED_LIMITS['city']
+    assert self.sla.held_limit == SPEED_LIMITS['highway']
+    assert 0 < self.sla.pending_time_left <= 0.5 + DT_MDL
+    assert self.sla.output_v_target == SPEED_LIMITS['highway']
+
+    self._step(SPEED_LIMITS['city'], frames=int(1 / DT_MDL), v_ego=SPEED_LIMITS['highway'])
+    assert not self.sla.speed_limit_pending
+    assert self.sla.held_limit == 0.
     assert self.sla.output_v_target == SPEED_LIMITS['city']
 
+  def test_higher_limit_applies_at_once(self):
+    self._drive_at(SPEED_LIMITS['city'])
+    self._step(SPEED_LIMITS['highway'])
+    assert not self.sla.speed_limit_pending
+    assert self.sla.output_v_target == SPEED_LIMITS['highway']
+
+  def test_first_limit_applies_at_once(self):
+    self._step(0., frames=int(2 / DT_MDL), v_ego=SPEED_LIMITS['highway'])
+    self._step(SPEED_LIMITS['city'], v_ego=SPEED_LIMITS['highway'])
+    assert not self.sla.speed_limit_pending
+
+  def test_flicker_back_cancels_pending_drop(self):
+    self._drive_at(SPEED_LIMITS['highway'])
+    self._step(SPEED_LIMITS['city'], frames=int(2 / DT_MDL), v_ego=SPEED_LIMITS['highway'])
+    assert self.sla.speed_limit_pending
+    self._step(SPEED_LIMITS['highway'], frames=int(10 / DT_MDL))
+    assert not self.sla.speed_limit_pending
+    assert self.sla.output_v_target == SPEED_LIMITS['highway']
+
+  def test_second_drop_restarts_grace_from_driven_limit(self):
+    self._drive_at(SPEED_LIMITS['highway'])
+    self._step(SPEED_LIMITS['city'], frames=int(3 / DT_MDL), v_ego=SPEED_LIMITS['highway'])
+    self._step(SPEED_LIMITS['residential'], frames=int(3 / DT_MDL), v_ego=SPEED_LIMITS['highway'])
+    assert self.sla.speed_limit_pending
+    assert self.sla.output_v_target == SPEED_LIMITS['highway']
+
+  def test_deny_during_grace_never_slows(self):
+    self._drive_at(SPEED_LIMITS['highway'])
+    self._step(SPEED_LIMITS['city'], frames=int(2 / DT_MDL), v_ego=SPEED_LIMITS['highway'])
     self._tap(ButtonType.decelCruise)
     self._step(SPEED_LIMITS['city'], frames=int(30 / DT_MDL), v_ego=SPEED_LIMITS['highway'])
+    assert self.sla.speed_limit_denied
+    assert not self.sla.speed_limit_pending
+    assert self.sla.held_limit == SPEED_LIMITS['highway']
+    assert self.sla.output_v_target == SPEED_LIMITS['highway']
+
+  def test_deny_after_grace_restores_previous_limit(self):
+    self._drive_at(SPEED_LIMITS['highway'])
+    self._step(SPEED_LIMITS['city'], frames=int((DROP_GRACE_PERIOD + 1) / DT_MDL), v_ego=SPEED_LIMITS['highway'])
+    assert self.sla.output_v_target == SPEED_LIMITS['city']
+    self._tap(ButtonType.decelCruise)
+    self._step(SPEED_LIMITS['city'])
     assert self.sla.speed_limit_denied
     assert self.sla.output_v_target == SPEED_LIMITS['highway']
 
@@ -440,7 +498,7 @@ class TestSpeedLimitDenyRivian(OpenpilotTestCase):
     assert self.sla.speed_limit_denied
 
     self._tap(ButtonType.accelCruise)
-    self._step(SPEED_LIMITS['city'])
+    self._step(SPEED_LIMITS['city'], frames=int(DROP_GRACE_PERIOD / DT_MDL))
     assert not self.sla.speed_limit_denied
     assert self.sla.output_v_target == SPEED_LIMITS['city']
 
@@ -451,6 +509,29 @@ class TestSpeedLimitDenyRivian(OpenpilotTestCase):
     self._step(SPEED_LIMITS['city'])
     assert not self.sla.speed_limit_denied
     assert self.sla.output_v_target == SPEED_LIMITS['city']
+
+  def test_events(self):
+    self._drive_at(SPEED_LIMITS['highway'])
+    names = self._step_events(SPEED_LIMITS['city'], v_ego=SPEED_LIMITS['highway'])
+    assert EventNameSP.speedLimitDropPending in names
+    assert EventNameSP.speedLimitActive not in names  # no "adjusting" chime for a limit that isn't applied yet
+
+    self._tap(ButtonType.decelCruise)
+    names = self._step_events(SPEED_LIMITS['city'], v_ego=SPEED_LIMITS['highway'])
+    assert EventNameSP.speedLimitDenied in names
+    assert EventNameSP.speedLimitDropPending not in names
+    names = self._step_events(SPEED_LIMITS['city'], v_ego=SPEED_LIMITS['highway'])
+    assert EventNameSP.speedLimitDenied not in names  # once, on the tap
+
+  def test_active_event_when_grace_ends(self):
+    self._drive_at(SPEED_LIMITS['highway'])
+    seen = set()
+    for _ in range(int((DROP_GRACE_PERIOD + 1) / DT_MDL)):
+      names = self._step_events(SPEED_LIMITS['city'], v_ego=SPEED_LIMITS['highway'])
+      if EventNameSP.speedLimitActive in names:
+        assert not self.sla.speed_limit_pending
+      seen |= names
+    assert EventNameSP.speedLimitActive in seen
 
   def test_left_blinker_does_not_deny(self):
     self._drive_at(SPEED_LIMITS['highway'])

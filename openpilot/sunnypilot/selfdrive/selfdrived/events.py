@@ -38,6 +38,31 @@ def speed_limit_adjust_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.
     Priority.LOW, VisualAlert.none, AudibleAlert.none, 4.)
 
 
+def _limit_str(v: float, metric: bool) -> str:
+  return f"{round(v * (CV.MS_TO_KPH if metric else CV.MS_TO_MPH))} {'km/h' if metric else 'mph'}"
+
+
+def speed_limit_drop_pending_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int,
+                                   personality) -> Alert:
+  assist = sm['longitudinalPlanSP'].speedLimit.assist
+  secs = max(1, int(assist.pendingTimeLeft + 0.99))
+  return Alert(
+    f"Speed limit {_limit_str(assist.pendingLimit, metric)} in {secs} s",
+    f"Tap stalk down to keep {_limit_str(assist.heldLimit, metric)}",
+    AlertStatus.normal, AlertSize.mid,
+    Priority.LOW, VisualAlert.none, AudibleAlertSP.promptSingleHigh, .2)
+
+
+def speed_limit_denied_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int,
+                             personality) -> Alert:
+  assist = sm['longitudinalPlanSP'].speedLimit.assist
+  return Alert(
+    f"Keeping {_limit_str(assist.heldLimit, metric)}",
+    "Ignoring the new speed limit",
+    AlertStatus.normal, AlertSize.mid,
+    Priority.LOW, VisualAlert.none, AudibleAlertSP.promptSingleLow, 4.)
+
+
 def speed_limit_pre_active_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
   speed_conv = CV.MS_TO_KPH if metric else CV.MS_TO_MPH
   v_cruise_cluster = CS.vCruiseCluster
@@ -227,6 +252,14 @@ EVENTS_SP: dict[int, dict[str, Alert | AlertCallbackType]] = {
 
   EventNameSP.speedLimitPreActive: {
     ET.WARNING: speed_limit_pre_active_alert,
+  },
+
+  EventNameSP.speedLimitDropPending: {
+    ET.WARNING: speed_limit_drop_pending_alert,
+  },
+
+  EventNameSP.speedLimitDenied: {
+    ET.WARNING: speed_limit_denied_alert,
   },
 
   EventNameSP.speedLimitPending: {

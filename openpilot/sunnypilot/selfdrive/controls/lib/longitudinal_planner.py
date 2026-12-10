@@ -199,6 +199,10 @@ class LongitudinalPlannerSP:
     assist.active = self.sla.is_active
     assist.vTarget = float(self.sla.output_v_target)
     assist.aTarget = float(self.sla.output_a_target)
+    assist.pendingLimit = float(self.sla.pending_limit)
+    assist.pendingTimeLeft = float(self.sla.pending_time_left)
+    assist.heldLimit = float(self.sla.held_limit)
+    assist.denied = self.sla.speed_limit_denied
 
     # E2E Alerts
     e2eAlerts = longitudinalPlanSP.e2eAlerts

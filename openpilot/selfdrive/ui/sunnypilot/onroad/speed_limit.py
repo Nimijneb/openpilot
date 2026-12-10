@@ -145,6 +145,11 @@ class SpeedLimitRenderer(Widget, SpeedLimitAlertRenderer):
       self.speed_limit_final_last = resolver.speedLimitFinalLast * self.speed_conv
       self.speed_limit_source = resolver.source
       self.speed_limit_assist_state = assist.state
+      # Fork (stock-harness Rivian): while a lower limit is pending or a change was denied, show the limit
+      # actually being driven to rather than the newly posted one.
+      if assist.heldLimit > 0:
+        self.speed_limit_last = assist.heldLimit * self.speed_conv
+        self.speed_limit_final_last = assist.heldLimit * self.speed_conv
 
     if sm.updated["liveMapDataSP"]:
       lmd = sm["liveMapDataSP"]
