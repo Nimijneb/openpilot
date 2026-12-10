@@ -523,7 +523,7 @@ class TestSpeedLimitDenyRivian(OpenpilotTestCase):
     names = self._step_events(SPEED_LIMITS['city'], v_ego=SPEED_LIMITS['highway'])
     assert EventNameSP.speedLimitDenied not in names  # once, on the tap
 
-  def test_active_event_when_grace_ends(self):
+  def test_no_repeat_alert_when_grace_ends(self):
     self._drive_at(SPEED_LIMITS['highway'])
     seen = set()
     for _ in range(int((DROP_GRACE_PERIOD + 1) / DT_MDL)):
@@ -531,7 +531,22 @@ class TestSpeedLimitDenyRivian(OpenpilotTestCase):
       if EventNameSP.speedLimitActive in names:
         assert not self.sla.speed_limit_pending
       seen |= names
-    assert EventNameSP.speedLimitActive in seen
+    assert EventNameSP.speedLimitDropPending in seen
+    assert EventNameSP.speedLimitActive not in seen  # the countdown already told the driver
+    assert self.sla.output_v_target == SPEED_LIMITS['city']
+
+  def test_pending_drop_does_not_run_while_disengaged(self):
+    self._drive_at(SPEED_LIMITS['highway'])
+    self._step(SPEED_LIMITS['city'], frames=int(2 / DT_MDL), v_ego=SPEED_LIMITS['highway'])
+    assert self.sla.speed_limit_pending
+    for _ in range(int(10 / DT_MDL)):  # driver brakes, openpilot disengages
+      self.sla.update(False, False, SPEED_LIMITS['highway'], 0, SPEED_LIMITS['freeway'], SPEED_LIMITS['city'],
+                      SPEED_LIMITS['city'], True, 0, self.events_sp)
+    assert not self.sla.speed_limit_pending
+    self.events_sp.clear()
+    self._step(SPEED_LIMITS['city'], frames=int(2 / DT_MDL), v_ego=SPEED_LIMITS['highway'])  # re-engage: no grace
+    assert not self.sla.speed_limit_pending
+    assert self.sla.output_v_target == SPEED_LIMITS['city']
 
   def test_left_blinker_does_not_deny(self):
     self._drive_at(SPEED_LIMITS['highway'])

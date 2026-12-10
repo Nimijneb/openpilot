@@ -117,6 +117,7 @@ class SpeedLimitAssist:
     self._pending_limit = 0.       # a lower limit waiting out DROP_GRACE_PERIOD, 0 if none
     self._pending_time_left = 0.
     self._denied_prev = False
+    self._pending_prev = False
 
     # TODO-SP: SLA's own output_a_target for planner
     # Solution functions mapped to respective states
@@ -229,6 +230,14 @@ class SpeedLimitAssist:
       return speed_limit_final_last
 
     limit = speed_limit_final_last
+    if not self.long_enabled:
+      # grace and deny only apply to changes seen while engaged: on (re-)engage the posted limit applies at once
+      self._raw_limit_prev = self._applied_limit = self._limit_before_change = limit
+      self._limit_change_frame = -1
+      self._denied_limit = self._held_limit = 0.
+      self._pending_limit, self._pending_time_left = 0., 0.
+      return limit
+
     if abs(limit - self._raw_limit_prev) > 0.1:
       # measured against what was actually being driven, so a pending or denied limit is never "the previous one"
       self._limit_before_change = self._applied_limit
@@ -482,7 +491,8 @@ class SpeedLimitAssist:
       if self._state_prev not in ACTIVE_STATES:
         self.update_active_event(events_sp)
       elif self._applied_limit > 0 and abs(self._applied_limit - self._applied_limit_prev) > 0.1:
-        self.update_active_event(events_sp)
+        if not self._pending_prev:  # the countdown alert just told the driver, don't repeat it
+          self.update_active_event(events_sp)
 
   def update_events(self, events_sp: EventsSP) -> None:
     if self.deny_supported:
@@ -538,6 +548,7 @@ class SpeedLimitAssist:
     self.prev_speed_limit_final_last_conv = self.speed_limit_final_last_conv
     self._applied_limit_prev = self._applied_limit
     self._denied_prev = self.speed_limit_denied
+    self._pending_prev = self.speed_limit_pending
 
     self.output_v_target = self.get_v_target_from_control()
     self.output_a_target = self.get_a_target_from_control()

@@ -68,10 +68,21 @@ class BlendfulRenderer:
     if self._center_points.size and self._readout:
       self._draw_readout(rect)
 
+  @staticmethod
+  def readout_box(rect: rl.Rectangle) -> rl.Rectangle:
+    w, h = 190, 76
+    return rl.Rectangle(rect.x + (rect.width - w) / 2, rect.y + 10, w, h)
+
+  def readout_rect(self, rect: rl.Rectangle) -> rl.Rectangle | None:
+    """Where the readout is drawn right now, or None when it isn't, so other HUD pieces can keep clear."""
+    if not self._readout or not UIStateSP.lateral_active(ui_state) or not self._center_points.size:
+      return None
+    return self.readout_box(rect)
+
   def _draw_readout(self, rect: rl.Rectangle) -> None:
     pull, trust = self._pull_display.x, self._trust_display.x
-    w, h = 190, 76
-    x, y = rect.x + (rect.width - w) / 2, rect.y + 10
+    box = self.readout_box(rect)
+    x, y, w, h = box.x, box.y, box.width, box.height
     cx, cy = x + w / 2, y + 30
     rl.draw_rectangle_rounded(rl.Rectangle(x, y, w, h), 0.5, 12, self._color((0, 0, 0), 170))
 

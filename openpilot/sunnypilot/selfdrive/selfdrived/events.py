@@ -42,6 +42,17 @@ def _limit_str(v: float, metric: bool) -> str:
   return f"{round(v * (CV.MS_TO_KPH if metric else CV.MS_TO_MPH))} {'km/h' if metric else 'mph'}"
 
 
+def speed_limit_active_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int,
+                             personality) -> Alert:
+  assist = sm['longitudinalPlanSP'].speedLimit.assist
+  if CP.brand != 'rivian':
+    text = "Auto adjusting to speed limit"
+  else:
+    v = assist.vTarget if 0 < assist.vTarget < 250 / 3.6 else assist.heldLimit
+    text = f"Speed limit {_limit_str(v, metric)}" if v > 0 else "Auto adjusting to speed limit"
+  return Alert(text, "", AlertStatus.normal, AlertSize.small, Priority.LOW, VisualAlert.none, AudibleAlertSP.promptSingleHigh, 5.)
+
+
 def speed_limit_drop_pending_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int,
                                    personality) -> Alert:
   assist = sm['longitudinalPlanSP'].speedLimit.assist
@@ -235,11 +246,7 @@ EVENTS_SP: dict[int, dict[str, Alert | AlertCallbackType]] = {
   },
 
   EventNameSP.speedLimitActive: {
-    ET.WARNING: Alert(
-      "Auto adjusting to speed limit",
-      "",
-      AlertStatus.normal, AlertSize.small,
-      Priority.LOW, VisualAlert.none, AudibleAlertSP.promptSingleHigh, 5.),
+    ET.WARNING: speed_limit_active_alert,
   },
 
   EventNameSP.speedLimitChanged: {
