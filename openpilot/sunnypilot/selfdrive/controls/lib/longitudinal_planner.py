@@ -34,6 +34,9 @@ class LongitudinalPlannerSP:
   dt: float
 
   def __init__(self, CP: structs.CarParams, CP_SP: structs.CarParamsSP, mpc):
+    # update_targets reads both (the Rivian stock-harness check); the parent planner only keeps CP
+    self.CP = CP
+    self.CP_SP = CP_SP
     self.events_sp = EventsSP()
     self.resolver = SpeedLimitResolver()
     self.scc = SmartCruiseControl()
