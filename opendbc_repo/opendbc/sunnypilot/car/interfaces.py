@@ -175,9 +175,9 @@ def _initialize_rivian_stock_harness_long(CP: structs.CarParams, CP_SP: structs.
   # openpilot longitudinal normally requires the longitudinal harness. What that harness adds is the set-speed
   # wheel buttons and blind-spot-monitor signals on its extra alt bus; the ACC actuation path and the radar tracks
   # are already on the stock harness. With this opt-in, a stock-harness truck can run openpilot long too. There
-  # are no wheel +/- buttons then, so the speed cap is set with the ACC stalk and posted speed limits are applied
-  # by Speed Limit Assist (auto-confirmed for the brand). Off by default, and it also needs "openpilot longitudinal
-  # control" to be enabled.
+  # are no wheel +/- buttons then, so the stalk only engages cruise: the posted limit from map/vision (Speed
+  # Limit Assist, auto-confirmed for the brand) is the speed target, up and down as the limit changes. Off by
+  # default, and it also needs "openpilot longitudinal control" to be enabled.
   if CP.brand != 'rivian':
     return
   if CP_SP.flags & RivianFlagsSP.LONGITUDINAL_HARNESS_UPGRADE:

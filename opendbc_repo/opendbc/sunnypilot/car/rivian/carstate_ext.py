@@ -200,8 +200,9 @@ class CarStateExt:
 
     if self.CP.openpilotLongitudinalControl:
       # Stalk set/resume handling reads the pt bus, so it works on the stock harness too; only the wheel
-      # +/− buttons and the distance scroll wheel need the longitudinal harness's extra alt bus. The stalk
-      # cap plus Speed Limit Assist (posted limits) bound the speed: no fixed max-speed pin.
+      # +/− buttons and the distance scroll wheel need the longitudinal harness's extra alt bus. On the
+      # stock harness the stalk only engages cruise -- the longitudinal planner lets the posted limit
+      # (map/vision) set the speed, with this stalk speed kept as the fallback when no limit is available.
       if self.CP_SP.flags & RivianFlagsSP.LONGITUDINAL_HARNESS_UPGRADE:
         button_events.extend(self.update_harness_controls(can_parsers))
       self._update_longitudinal_stalk(ret, can_parsers[Bus.pt])
