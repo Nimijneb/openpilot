@@ -355,3 +355,40 @@ class TestButtonStateTrackerSLAIntegration(OpenpilotTestCase):
     self.sla.update_buttons(self.tracker.release_toggle)
     time.sleep(CRUISE_BUTTON_CONFIRM_HOLD + 0.1)
     assert not self.sla._get_button_release(req_plus=True, req_minus=False)
+
+  def test_sla_update_does_not_fake_releases(self) -> None:
+    # A real release, consumed by the planner
+    self._run_ctrl_frames([
+      self._make_cs([ButtonEvent(type=ButtonType.accelCruise, pressed=True)]),
+      self._make_cs([ButtonEvent(type=ButtonType.accelCruise, pressed=False)]),
+    ])
+    self.sla.update_buttons(self.tracker.release_toggle, self.tracker.pressed)
+    assert self.sla._get_button_release(req_plus=True, req_minus=False)
+
+    # Planner frames run between polls with no new button activity: no phantom release may appear
+    events_sp = EventsSP()
+    for _ in range(3):
+      self.sla.update(True, False, SPEED_LIMITS['city'], 0, SPEED_LIMITS['highway'], SPEED_LIMITS['city'],
+                      SPEED_LIMITS['city'], True, 0, events_sp)
+      self.sla.update_buttons(self.tracker.release_toggle, self.tracker.pressed)
+      assert not self.sla._get_button_release(req_plus=True, req_minus=False)
+      assert not self.sla._get_button_release(req_plus=False, req_minus=True)
+
+  def test_deny_speed_change_buttons(self) -> None:
+    # Left blinker (bit 1) and unknown (bit 0) must not toggle the deny flag
+    self._run_ctrl_frames([self._make_cs([ButtonEvent(type=ButtonType.leftBlinker, pressed=True)])])
+    self.sla.update_buttons(self.tracker.release_toggle, self.tracker.pressed)
+    assert not self.sla._deny_speed_change
+
+    # Holding decelCruise denies, even before any release is seen
+    self._run_ctrl_frames([self._make_cs([ButtonEvent(type=ButtonType.decelCruise, pressed=True)])])
+    self.sla.update_buttons(self.tracker.release_toggle, self.tracker.pressed)
+    assert self.sla._deny_speed_change
+
+    # accelCruise accepts
+    self._run_ctrl_frames([
+      self._make_cs([ButtonEvent(type=ButtonType.decelCruise, pressed=False)]),
+      self._make_cs([ButtonEvent(type=ButtonType.accelCruise, pressed=True)]),
+    ])
+    self.sla.update_buttons(self.tracker.release_toggle, self.tracker.pressed)
+    assert not self.sla._deny_speed_change
