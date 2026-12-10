@@ -90,7 +90,6 @@ class HudRenderer(Widget):
     self._set_speed_alpha = 0.0
     self._chestnut_alpha_filter = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)
     self._chip_alpha_filter = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)
-    self._chip_avoid: rl.Rectangle | None = None
     self._chip_inset = 0.0  # px from the camera's left edge to keep clear (the icon column with navigation)
 
   def set_wheel_critical_icon(self, critical: bool):
@@ -133,10 +132,6 @@ class HudRenderer(Widget):
     except Exception:
       pass
     return cluster_speed
-
-  def set_chip_avoid(self, avoid: rl.Rectangle | None):
-    """A rect (e.g. the Blendful readout) the set speed chip must not overlap."""
-    self._chip_avoid = avoid
 
   def _update_state(self) -> None:
     """Update HUD state based on car state and controls state."""
@@ -289,10 +284,6 @@ class HudRenderer(Widget):
     width = max(number_size.x, label_size.x) + 2 * CHIP_PAD_X
     height = CHIP_PAD_TOP + number_size.y + CHIP_GAP + label_size.y + CHIP_PAD_BOTTOM
     chip = rl.Rectangle(rect.x + CHIP_MARGIN + self._chip_inset, rect.y + CHIP_MARGIN, width, height)
-    av = self._chip_avoid
-    if av is not None and chip.x < av.x + av.width + CHIP_MARGIN and chip.x + width > av.x - CHIP_MARGIN and \
-       chip.y < av.y + av.height and chip.y + height > av.y:
-      chip.x = av.x + av.width + CHIP_MARGIN  # right of the readout
 
     rl.draw_rectangle_rounded(chip, 0.45, 10, rl.Color(CHIP_BG.r, CHIP_BG.g, CHIP_BG.b, int(CHIP_BG.a * alpha)))
     rl.draw_text_ex(self._font_display, number, rl.Vector2(chip.x + (width - number_size.x) / 2, chip.y + CHIP_PAD_TOP),

@@ -280,8 +280,6 @@ class AugmentedRoadView(CameraView):
     self._driver_state_renderer.set_warning(warning and event in DM_ALERTS and (ui_state.status != UIStatus.DISENGAGED or ui_state.always_on_dm))
     # the face and lead icons live in the left column of the camera view, keep the chip right of them
     self._hud_renderer.set_chip_inset(LEFT_COLUMN_WIDTH)
-    blendful = getattr(self._model_renderer, 'blendful', None)
-    self._hud_renderer.set_chip_avoid(blendful.readout_rect(self._content_rect) if blendful is not None else None)
     self._alert_renderer.render(self._content_rect)
     self._hud_renderer.render(self._content_rect)
 
