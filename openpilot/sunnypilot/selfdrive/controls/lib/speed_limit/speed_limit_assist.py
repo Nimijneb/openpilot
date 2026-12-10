@@ -153,7 +153,16 @@ class SpeedLimitAssist:
       set_speed_limit_assist_availability(self.CP, self.CP_SP, self.params)
       self.enabled = self.params.get("SpeedLimitMode", return_default=True) == Mode.assist
 
-  def update_buttons(self, release_toggle: int, buttons_pressed: int) -> None:
+  def update_buttons(self, release_toggle: int, buttons_pressed: int = 0) -> None:
+    """Fed only from selfdriveStateSP (plannerd). Do not call with synthetic values: the release
+    edge is derived from the previous toggle, so a fake call would register phantom releases."""
+    # Right stalk DOWN (decelCruise) denies a speed limit change; UP (accelCruise) accepts it.
+    # Bits are indexed by ButtonType, as set by ButtonStateTracker.
+    if (buttons_pressed >> ButtonType.decelCruise) & 1:
+      self._deny_speed_change = True
+    elif (buttons_pressed >> ButtonType.accelCruise) & 1:
+      self._deny_speed_change = False
+
     released = self._release_toggle_prev ^ release_toggle
     self._release_toggle_prev = release_toggle
     if not released:
@@ -163,14 +172,6 @@ class SpeedLimitAssist:
       self._plus_hold = max(self._plus_hold, now + CRUISE_BUTTON_CONFIRM_HOLD)
     if any((released >> b) & 1 for b in CRUISE_BUTTONS_MINUS):
       self._minus_hold = max(self._minus_hold, now + CRUISE_BUTTON_CONFIRM_HOLD)
-
-    # Check for right stalk DOWN (decelCruise) to deny speed limit change
-    # decelCruise = 1, setCruise = 2 in ButtonType enum
-    if buttons_pressed & (1 << 1):  # decelCruise pressed
-      self._deny_speed_change = True
-    elif buttons_pressed & (1 << 0):  # accelCruise pressed
-      # accelCruise (up) confirms the change
-      self._deny_speed_change = False
 
   def _get_button_release(self, req_plus: bool, req_minus: bool) -> bool:
     now = time.monotonic()
@@ -403,8 +404,7 @@ class SpeedLimitAssist:
           self.update_active_event(events_sp)
 
   def update(self, long_enabled: bool, long_override: bool, v_ego: float, a_ego: float, v_cruise_cluster: float, speed_limit: float,
-             speed_limit_final_last: float, has_speed_limit: bool, distance: float, events_sp: EventsSP,
-             button_events: list) -> None:
+             speed_limit_final_last: float, has_speed_limit: bool, distance: float, events_sp: EventsSP) -> None:
     self.long_enabled = long_enabled
     self.v_ego = v_ego
     self.a_ego = a_ego
@@ -416,7 +416,6 @@ class SpeedLimitAssist:
 
     self.update_params()
     self.update_calculations(v_cruise_cluster)
-    self.update_buttons(0, button_events)  # Update buttons with events
 
     self._state_prev = self.state
     if self.pcm_op_long:
