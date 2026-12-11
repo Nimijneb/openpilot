@@ -4,9 +4,10 @@
 #   scons --minimal msgq_repo openpilot/common openpilot/cereal openpilot/selfdrive/controls
 #
 #   1. planner, controls, selfdrived and Rivian unit tests
-#   2. startup smoke test: card, radard, plannerd, selfdrived and controlsd run together on a simulated Rivian for each
+#   2. comma four onroad UI tests (HUD placement: the MAX box tap, the Jetlink badge)
+#   3. startup smoke test: card, radard, plannerd, selfdrived and controlsd run together on a simulated Rivian for each
 #      harness setup, and none may crash or stop publishing (a crash like plannerd's accelBoost one fails here)
-#   3. process replay of comma's Rivian CI segment through the same processes (warns and passes if it can't download)
+#   4. process replay of comma's Rivian CI segment through the same processes (warns and passes if it can't download)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -29,6 +30,15 @@ python -m pytest -n "$(nproc)" -q -p no:cacheprovider \
   opendbc_repo/opendbc/sunnypilot/car/rivian/tests \
   openpilot/selfdrive/car/tests/test_car_interfaces.py \
   openpilot/selfdrive/car/tests/test_cruise_speed.py
+echo "::endgroup::"
+
+echo "::group::comma four onroad UI tests"
+# raylib needs a display to import, even though these tests draw nothing
+if command -v xvfb-run > /dev/null; then
+  xvfb-run -a -s "-screen 0 1024x768x24" python -m pytest -q -p no:cacheprovider openpilot/selfdrive/ui/sunnypilot/mici/onroad/tests
+else
+  echo "::warning::xvfb-run not installed, comma four onroad UI tests skipped"
+fi
 echo "::endgroup::"
 
 echo "::group::startup smoke test"
