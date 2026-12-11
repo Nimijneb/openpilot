@@ -18,8 +18,10 @@ name: Weekly SP Sync
 # Schedule fires only from the DEFAULT branch (dev-src). Also dispatchable manually.
 
 on:
-  schedule:
-    - cron: '17 9 * * 1'   # 09:17 UTC Mondays
+  # Runs only when started by hand (Actions > Weekly SP Sync > Run workflow). The owner reviews upstream
+  # changes each morning and picks what to bring in. To run it weekly again, add back:
+  #   schedule:
+  #     - cron: '17 9 * * 1'   # 09:17 UTC Mondays
   workflow_dispatch:
 
 permissions:
