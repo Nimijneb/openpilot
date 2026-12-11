@@ -268,8 +268,9 @@ class HudRenderer(Widget):
 
   def _draw_set_speed_chip(self, rect: rl.Rectangle) -> None:
     """EVPilot: with AlwaysShowSetSpeed, a compact set speed stays on screen once the big MAX has faded.
-    Hidden under alerts and while disengaged, like the big one. It doesn't count as a top icon: with navigation it sits
-    right of the face and lead icon column (set_chip_inset), so the driver and lead icons stay."""
+    Hidden under alerts and while disengaged, like the big one. It sits in the camera's top left corner. It doesn't count
+    as a top icon: with navigation it sits right of the face and lead icon column (set_chip_inset), so the driver and
+    lead icons stay."""
     show = (ui_state.always_show_set_speed and self.is_cruise_set and self._can_draw_top_icons and self._engaged and
             self._set_speed_alpha_filter.x < 0.5)
     alpha = self._chip_alpha_filter.update(show)

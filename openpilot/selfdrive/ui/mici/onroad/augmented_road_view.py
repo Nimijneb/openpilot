@@ -278,8 +278,10 @@ class AugmentedRoadView(CameraView):
                                                              alert_to_render.visual_alert == VisualAlert.steerRequired)
     self._hud_renderer.set_wheel_critical_icon(warning and event not in DM_ALERTS)
     self._driver_state_renderer.set_warning(warning and event in DM_ALERTS and (ui_state.status != UIStatus.DISENGAGED or ui_state.always_on_dm))
-    # the face and lead icons live in the left column of the camera view, keep the chip right of them
-    self._hud_renderer.set_chip_inset(LEFT_COLUMN_WIDTH)
+    # Only with navigation do the face and lead icons sit in a column over the camera's left edge, so only then does the
+    # chip move right of them. Without it they are in the black side panel, outside the camera, and the chip sits in the
+    # camera's top left corner.
+    self._hud_renderer.set_chip_inset(LEFT_COLUMN_WIDTH if show_navigation else 0)
     self._alert_renderer.render(self._content_rect)
     self._hud_renderer.render(self._content_rect)
 
