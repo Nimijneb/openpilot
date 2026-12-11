@@ -340,8 +340,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"CustomLeadSensitivity", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"CameraLeadConfidence", {PERSISTENT | BACKUP, INT, "50"}},
     {"RadarLeadConfidence", {PERSISTENT | BACKUP, INT, "50"}},
-    {"SmoothLeadHandoffs", {PERSISTENT | BACKUP, BOOL, "0"}},
-    {"IgnoreStationaryRadarGhosts", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"SmoothLeadHandoffs", {PERSISTENT | BACKUP, BOOL, "1"}},
+    {"IgnoreStationaryRadarGhosts", {PERSISTENT | BACKUP, BOOL, "1"}},
 
     // Torque lateral control custom params
     {"CustomTorqueParams", {PERSISTENT | BACKUP , BOOL}},
