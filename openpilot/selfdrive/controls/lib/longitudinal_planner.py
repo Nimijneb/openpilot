@@ -241,7 +241,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     longitudinalPlan.aTarget = float(self.output_a_target)
     longitudinalPlan.shouldStop = bool(self.output_should_stop)
     longitudinalPlan.allowBrake = True
-    longitudinalPlan.accelBoost = float(self.set_speed_assist.boost) if self.model_controls_speed else 0.0
+    # accelBoost is a deprecated field in this schema (log.capnp), so Set Speed Assist's boost is not logged here
 
     pm.send('longitudinalPlan', plan_send)
 
