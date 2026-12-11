@@ -37,8 +37,10 @@ name: Build Prebuilt (ARM)
 #     patched the old tinygrad's internals and cached its pkls as release assets.
 
 on:
-  push:
-    branches: ['upcoming/**', '*-src']
+  # Builds start only by hand (Actions > Build Prebuilt (ARM) > Run workflow, pick the branch). Pushes no longer
+  # start a build. To build on every push again, add back:
+  #   push:
+  #     branches: ['upcoming/**', '*-src']
   workflow_dispatch:
     inputs:
       source_branch:
