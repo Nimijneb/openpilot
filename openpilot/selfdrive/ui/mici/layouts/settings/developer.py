@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from opendbc.sunnypilot.car.interfaces import alpha_long_available
 from openpilot.common.params import UnknownKeyName
 from openpilot.common.time_helpers import system_time_valid
 from openpilot.system.ui.widgets.scroller import NavScroller
@@ -170,7 +171,7 @@ class DeveloperLayoutMici(NavScroller):
 
     # CP gating
     if ui_state.CP is not None:
-      alpha_avail = ui_state.CP.alphaLongitudinalAvailable
+      alpha_avail = alpha_long_available(ui_state.CP, ui_state.CP_SP, ui_state.params.get_bool("RivianStockHarnessLong"))
       if not alpha_avail or ui_state.is_release:
         self._alpha_long_toggle.set_visible(False)
         ui_state.params.remove("AlphaLongitudinalEnabled")

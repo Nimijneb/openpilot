@@ -170,6 +170,28 @@ def _initialize_rivian_enhanced_mads(CP: structs.CarParams, CP_SP: structs.CarPa
       CP_SP.safetyParam |= RivianSafetyFlagsSP.ENHANCED_MADS
 
 
+def rivian_stock_harness_long_eligible(CP, CP_SP=None) -> bool:
+  """A Rivian that can run openpilot long on the stock harness: Gen 1, without the longitudinal harness."""
+  if CP is None or CP.brand != 'rivian':
+    return False
+  if CP_SP is not None and CP_SP.flags & RivianFlagsSP.LONGITUDINAL_HARNESS_UPGRADE:
+    return False
+  return not CP.flags & RivianFlags.GEN2
+
+
+def alpha_long_available(CP, CP_SP=None, stock_harness_long: bool = False) -> bool:
+  """Whether the alpha long toggle can be offered now, offroad.
+
+  CP is the last drive's CarParams, so it only learns about the stock-harness opt-in after the next drive. Without
+  this, turning the opt-in on would still hide (and clear) the alpha toggle until one more onroad cycle.
+  """
+  if CP is None:
+    return False
+  if CP.alphaLongitudinalAvailable:
+    return True
+  return stock_harness_long and rivian_stock_harness_long_eligible(CP, CP_SP)
+
+
 def _initialize_rivian_stock_harness_long(CP: structs.CarParams, CP_SP: structs.CarParamsSP,
                                           params_dict: dict[str, str]) -> None:
   # openpilot longitudinal normally requires the longitudinal harness. What that harness adds is the set-speed

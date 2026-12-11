@@ -1,3 +1,4 @@
+from opendbc.sunnypilot.car.interfaces import alpha_long_available
 from openpilot.common.params import Params
 from openpilot.selfdrive.ui.widgets.ssh_key import ssh_key_item
 from openpilot.selfdrive.ui.ui_state import ui_state
@@ -126,7 +127,7 @@ class DeveloperLayout(Widget):
 
     # CP gating
     if ui_state.CP is not None:
-      alpha_avail = ui_state.CP.alphaLongitudinalAvailable
+      alpha_avail = alpha_long_available(ui_state.CP, ui_state.CP_SP, self._params.get_bool("RivianStockHarnessLong"))
       if not alpha_avail or self._is_release:
         self._alpha_long_toggle.set_visible(False)
         self._params.remove("AlphaLongitudinalEnabled")

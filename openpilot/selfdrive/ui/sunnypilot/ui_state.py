@@ -9,7 +9,7 @@ from enum import Enum
 
 from openpilot.cereal import messaging, log, custom
 from opendbc.car.structs import car
-from opendbc.sunnypilot.car.interfaces import has_bsm
+from opendbc.sunnypilot.car.interfaces import alpha_long_available, has_bsm
 from openpilot.common.params import Params
 from openpilot.selfdrive.ui.sunnypilot.layouts.settings.display import OnroadBrightness
 from openpilot.sunnypilot.models.helpers import ACTIVE_BUNDLE_KEYS, get_active_source
@@ -235,7 +235,7 @@ class UIStateSP:
         self.params.remove("LateralJerkTorqueController")
 
       # Alpha longitudinal: clear if not available
-      if not CP.alphaLongitudinalAvailable:
+      if not alpha_long_available(CP, self.CP_SP, self.params.get_bool("RivianStockHarnessLong")):
         self.params.remove("AlphaLongitudinalEnabled")
 
       # BSM not available: clear BSM-dependent settings
