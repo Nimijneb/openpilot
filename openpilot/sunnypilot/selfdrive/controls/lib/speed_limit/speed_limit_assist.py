@@ -54,9 +54,10 @@ DENY_WINDOW = 10.  # secs.
 # (e.g. a frontage-road sign) can be denied before the truck starts slowing. Higher limits apply at once.
 DROP_GRACE_PERIOD = 5.  # secs.
 DENY_BUTTONS = (ButtonType.decelCruise,)
-# Fork (stock-harness Rivian): outside DENY_WINDOW, a stalk-down tap while driving above the applied limit (driver on
-# the throttle because the camera missed a higher sign) keeps the current speed until a new limit is posted.
-KEEP_SPEED_MIN_MARGIN = 1. * CV.MPH_TO_MS  # m/s over the applied limit before a tap keeps the current speed
+# Fork (stock-harness Rivian): outside DENY_WINDOW, a stalk-down tap while driving above or below the applied limit keeps
+# the current speed until a new limit is posted. Above: the driver throttled up because the camera missed a higher sign.
+# Below: the driver braked (ACC drops), tapped down to re-engage, then tapped again to stay at the slower speed.
+KEEP_SPEED_MIN_MARGIN = 1. * CV.MPH_TO_MS  # m/s away from the applied limit before a tap keeps the current speed
 UNDENY_BUTTONS = (ButtonType.accelCruise,)
 
 
@@ -118,7 +119,7 @@ class SpeedLimitAssist:
     self._applied_limit = 0.       # the limit SLA actually drove to last frame
     self._applied_limit_prev = 0.
     self._pending_limit = 0.       # a lower limit waiting out DROP_GRACE_PERIOD, 0 if none
-    self._kept_speed = 0.          # speed kept by a stalk-down tap above the limit, 0 if none
+    self._kept_speed = 0.          # speed kept by a stalk-down tap above or below the limit, 0 if none
     self._kept_for_limit = 0.      # the posted limit when that speed was kept; a different one ends it
     self._kept_prev = 0.
     self._pending_time_left = 0.
@@ -242,8 +243,8 @@ class SpeedLimitAssist:
     """Returns the limit SLA should drive to. On a stock-harness Rivian:
     - a lower posted limit is held off for DROP_GRACE_PERIOD (the previous limit is kept meanwhile);
     - a stalk-down tap within DENY_WINDOW of a change keeps the previous limit until a different one is posted;
-    - any other stalk-down tap while driving above the applied limit keeps the current speed until a different
-      limit is posted (for a higher sign the camera missed)."""
+    - any other stalk-down tap while driving more than KEEP_SPEED_MIN_MARGIN above or below the applied limit keeps the
+      current speed until a different limit is posted (a higher sign the camera missed, or a slower road)."""
     deny, undeny = self._deny_request, self._undeny_request
     self._deny_request = self._undeny_request = False
     if not self.deny_supported:
@@ -285,7 +286,7 @@ class SpeedLimitAssist:
     elif deny and self.is_enabled and limit > 0.:
       speed_conv = CV.MS_TO_KPH if self.is_metric else CV.MS_TO_MPH
       v_keep = round(self.v_ego * speed_conv) / speed_conv
-      if v_keep > self._applied_limit + KEEP_SPEED_MIN_MARGIN:
+      if abs(v_keep - self._applied_limit) > KEEP_SPEED_MIN_MARGIN and v_keep >= LIMIT_MIN_SPEED:
         self._kept_speed = v_keep
         self._kept_for_limit = limit
         self._denied_limit = 0.  # keeping the current speed replaces an earlier deny

@@ -555,6 +555,33 @@ class TestSpeedLimitDenyRivian(OpenpilotTestCase):
     assert not self.sla.speed_kept
     assert self.sla.output_v_target == SPEED_LIMITS['city']
 
+  def test_brake_reengage_tap_keeps_lower_speed(self):
+    # the driver brakes to 25 mph in a 35 (ACC drops), taps down to re-engage, then taps again to stay at 25
+    v_driver = 25 * CV.MPH_TO_MS
+    self._drive_at(SPEED_LIMITS['city'])
+    for _ in range(int(3 / DT_MDL)):
+      self.sla.update(False, False, v_driver, 0, SPEED_LIMITS['freeway'], SPEED_LIMITS['city'], SPEED_LIMITS['city'], True, 0,
+                      self.events_sp)
+    self._step(SPEED_LIMITS['city'], frames=int(2 / DT_MDL), v_ego=v_driver)  # re-engaged: heading back to the limit
+    assert self.sla.output_v_target == SPEED_LIMITS['city']
+    self._tap(ButtonType.decelCruise)
+    self._step(SPEED_LIMITS['city'], frames=int(60 / DT_MDL), v_ego=v_driver)
+    assert self.sla.speed_kept
+    assert abs(self.sla.output_v_target - v_driver) < 0.01
+
+    self._step(SPEED_LIMITS['highway'], v_ego=v_driver)  # the next sign ends it
+    assert not self.sla.speed_kept
+    assert self.sla.output_v_target == SPEED_LIMITS['highway']
+
+  def test_tap_below_min_speed_keeps_nothing(self):
+    v_driver = 10 * CV.MPH_TO_MS  # under LIMIT_MIN_SPEED
+    self._drive_at(SPEED_LIMITS['city'])
+    self._step(SPEED_LIMITS['city'], frames=int((DENY_WINDOW + 1) / DT_MDL), v_ego=v_driver)
+    self._tap(ButtonType.decelCruise)
+    self._step(SPEED_LIMITS['city'], v_ego=v_driver)
+    assert not self.sla.speed_kept
+    assert self.sla.output_v_target == SPEED_LIMITS['city']
+
   def test_tap_soon_after_new_sign_still_denies(self):
     self._drive_at(SPEED_LIMITS['highway'])
     self._step(SPEED_LIMITS['city'], frames=int((DROP_GRACE_PERIOD + 1) / DT_MDL), v_ego=SPEED_LIMITS['highway'])
