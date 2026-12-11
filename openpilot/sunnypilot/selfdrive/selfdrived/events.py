@@ -4,6 +4,7 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and a number of other contributors.
 This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
+import math
 import openpilot.cereal.messaging as messaging
 from openpilot.cereal import log, custom
 from opendbc.car.structs import car
@@ -36,6 +37,53 @@ def speed_limit_adjust_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.
     "",
     AlertStatus.normal, AlertSize.small,
     Priority.LOW, VisualAlert.none, AudibleAlert.none, 4.)
+
+
+def _limit_str(v: float, metric: bool) -> str:
+  return f"{math.floor(v * (CV.MS_TO_KPH if metric else CV.MS_TO_MPH) + 0.5)} {'km/h' if metric else 'mph'}"
+
+
+def speed_limit_active_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int,
+                             personality) -> Alert:
+  assist = sm['longitudinalPlanSP'].speedLimit.assist
+  if CP.brand != 'rivian':
+    text = "Auto adjusting to speed limit"
+  else:
+    v = assist.vTarget if 0 < assist.vTarget < 250 / 3.6 else assist.heldLimit
+    text = f"Speed limit {_limit_str(v, metric)}" if v > 0 else "Auto adjusting to speed limit"
+  return Alert(text, "", AlertStatus.normal, AlertSize.small, Priority.LOW, VisualAlert.none, AudibleAlertSP.promptSingleHigh, 5.)
+
+
+def speed_limit_drop_pending_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int,
+                                   personality) -> Alert:
+  assist = sm['longitudinalPlanSP'].speedLimit.assist
+  secs = max(1, int(assist.pendingTimeLeft + 0.99))
+  return Alert(
+    f"Speed limit {_limit_str(assist.pendingLimit, metric)} in {secs} s",
+    f"Tap stalk down to keep {_limit_str(assist.heldLimit, metric)}",
+    AlertStatus.normal, AlertSize.mid,
+    Priority.LOW, VisualAlert.none, AudibleAlertSP.promptSingleHigh, .2)
+
+
+def speed_limit_denied_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int,
+                             personality) -> Alert:
+  assist = sm['longitudinalPlanSP'].speedLimit.assist
+  return Alert(
+    f"Keeping {_limit_str(assist.heldLimit, metric)}",
+    "Ignoring the new speed limit",
+    AlertStatus.normal, AlertSize.mid,
+    Priority.LOW, VisualAlert.none, AudibleAlertSP.promptSingleLow, 4.)
+
+
+def speed_limit_speed_kept_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int,
+                                 personality) -> Alert:
+  v = sm['longitudinalPlanSP'].speedLimit.assist.vTarget
+  text = f"Keeping {_limit_str(v, metric)}" if 0 < v < 250 / 3.6 else "Keeping your speed"
+  return Alert(
+    text,
+    "Until the next speed limit sign",
+    AlertStatus.normal, AlertSize.mid,
+    Priority.LOW, VisualAlert.none, AudibleAlertSP.promptSingleLow, 4.)
 
 
 def speed_limit_pre_active_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
@@ -210,11 +258,7 @@ EVENTS_SP: dict[int, dict[str, Alert | AlertCallbackType]] = {
   },
 
   EventNameSP.speedLimitActive: {
-    ET.WARNING: Alert(
-      "Auto adjusting to speed limit",
-      "",
-      AlertStatus.normal, AlertSize.small,
-      Priority.LOW, VisualAlert.none, AudibleAlertSP.promptSingleHigh, 5.),
+    ET.WARNING: speed_limit_active_alert,
   },
 
   EventNameSP.speedLimitChanged: {
@@ -227,6 +271,18 @@ EVENTS_SP: dict[int, dict[str, Alert | AlertCallbackType]] = {
 
   EventNameSP.speedLimitPreActive: {
     ET.WARNING: speed_limit_pre_active_alert,
+  },
+
+  EventNameSP.speedLimitDropPending: {
+    ET.WARNING: speed_limit_drop_pending_alert,
+  },
+
+  EventNameSP.speedLimitDenied: {
+    ET.WARNING: speed_limit_denied_alert,
+  },
+
+  EventNameSP.speedLimitSpeedKept: {
+    ET.WARNING: speed_limit_speed_kept_alert,
   },
 
   EventNameSP.speedLimitPending: {
@@ -283,5 +339,15 @@ EVENTS_SP: dict[int, dict[str, Alert | AlertCallbackType]] = {
       "",
       AlertStatus.normal, AlertSize.small,
       Priority.LOW, VisualAlert.none, AudibleAlert.prompt, 1.),
+  },
+
+  # Rivian: the stock ACM ended ACC by itself (no pedal, stalk or fault flag); the truck shows its own message.
+  # PERMANENT, because openpilot has already followed cruise out when this shows
+  EventNameSP.accTurnedOffByCar: {
+    ET.PERMANENT: Alert(
+      "Rivian ACC Turned Off",
+      "Ended by the truck, not openpilot",
+      AlertStatus.userPrompt, AlertSize.mid,
+      Priority.MID, VisualAlert.none, AudibleAlert.prompt, 4.),
   },
 }

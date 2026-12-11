@@ -9,8 +9,9 @@ from openpilot.cereal import messaging, custom
 from opendbc.car import structs
 from openpilot.common.constants import CV
 from openpilot.common.params import Params
-from openpilot.selfdrive.car.cruise import V_CRUISE_MAX
+from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
+from opendbc.sunnypilot.car.rivian.values import RivianFlagsSP
 from openpilot.sunnypilot.selfdrive.controls.lib.e2e_alerts_helper import E2EAlertsHelper
 from openpilot.sunnypilot.selfdrive.controls.lib.smart_cruise_control.smart_cruise_control import SmartCruiseControl
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_assist import SpeedLimitAssist
@@ -33,6 +34,9 @@ class LongitudinalPlannerSP:
   dt: float
 
   def __init__(self, CP: structs.CarParams, CP_SP: structs.CarParamsSP, mpc):
+    # update_targets reads both (the Rivian stock-harness check); the parent planner only keeps CP
+    self.CP = CP
+    self.CP_SP = CP_SP
     self.events_sp = EventsSP()
     self.resolver = SpeedLimitResolver()
     self.scc = SmartCruiseControl()
@@ -86,6 +90,17 @@ class LongitudinalPlannerSP:
       LongitudinalPlanSource.speedLimitAssist: (self.sla.output_v_target, self.sla.output_a_target),
       LongitudinalPlanSource.curveSpeed: (curve_v, curve_a),
     }
+
+    # Fork: on a stock-harness Rivian the stalk only engages cruise -- the posted limit from map/vision is
+    # the speed target, so drop the stalk set speed from the contest while a valid limit exists. This is the
+    # same effect the old fixed 85 mph pin had, but SLA now supplies the ceiling instead of a fixed number.
+    # Curve/lead/scc caps stay in the contest, and with no limit data the stalk target remains the fallback.
+    # Trucks with the longitudinal harness keep their wheel-button set speed behavior unchanged.
+    if (self.CP.brand == 'rivian' and self.CP.openpilotLongitudinalControl and
+        not (self.CP_SP.flags & RivianFlagsSP.LONGITUDINAL_HARNESS_UPGRADE)):
+      has_limit = self.resolver.speed_limit_valid or self.resolver.speed_limit_last_valid
+      if has_limit and self.sla.output_v_target < V_CRUISE_UNSET:
+        del targets[LongitudinalPlanSource.cruise]
 
     self.source = min(targets, key=lambda k: targets[k][0])
     self.output_v_target, self.output_a_target = targets[self.source]
@@ -187,6 +202,10 @@ class LongitudinalPlannerSP:
     assist.active = self.sla.is_active
     assist.vTarget = float(self.sla.output_v_target)
     assist.aTarget = float(self.sla.output_a_target)
+    assist.pendingLimit = float(self.sla.pending_limit)
+    assist.pendingTimeLeft = float(self.sla.pending_time_left)
+    assist.heldLimit = float(self.sla.held_limit)
+    assist.denied = self.sla.speed_limit_denied
 
     # E2E Alerts
     e2eAlerts = longitudinalPlanSP.e2eAlerts

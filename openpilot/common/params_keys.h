@@ -182,6 +182,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"GreenLightAlert", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"HasAcceptedTermsSP", {PERSISTENT, STRING, "0"}},
     {"HideVEgoUI", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"AlwaysShowSetSpeed", {PERSISTENT | BACKUP, BOOL, "0"}},  // EVPilot: comma four keeps a compact set speed on screen
     {"IntelligentCruiseButtonManagement", {PERSISTENT | BACKUP , BOOL}},
     {"InteractivityTimeout", {PERSISTENT | BACKUP, INT, "0"}},
     {"IsDevelopmentBranch", {CLEAR_ON_MANAGER_START, BOOL}},
@@ -311,7 +312,9 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
 
     // Rivian
     {"RivianResumeEnabled", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"SetSpeedAssist", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"RivianEnhancedMads", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"RivianStockHarnessLong", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"RivianOfftrackCompensationEnabled", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"RivianOfftrackCompensationGain", {PERSISTENT | BACKUP, FLOAT, "0.5"}},
 
@@ -330,6 +333,13 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"SmartCruiseControlMap", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"SmartCruiseControlVision", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"CurveSpeedControl", {PERSISTENT | BACKUP, BOOL, "0"}},
+
+    // Custom Lead Sensitivity
+    {"CustomLeadSensitivity", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"CameraLeadConfidence", {PERSISTENT | BACKUP, INT, "50"}},
+    {"RadarLeadConfidence", {PERSISTENT | BACKUP, INT, "50"}},
+    {"SmoothLeadHandoffs", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"IgnoreStationaryRadarGhosts", {PERSISTENT | BACKUP, BOOL, "0"}},
 
     // Torque lateral control custom params
     {"CustomTorqueParams", {PERSISTENT | BACKUP , BOOL}},

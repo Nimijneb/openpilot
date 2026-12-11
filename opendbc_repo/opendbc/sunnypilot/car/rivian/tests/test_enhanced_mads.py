@@ -69,8 +69,9 @@ class TestStalkControls:
   def _step(self, cs, vdm, cruise=False):
     self.parser.vl["VDM_AdasSts"]["VDM_UserAdasRequest"] = vdm
     ret = structs.CarState()
+    ret_sp = structs.CarStateSP()
     ret.cruiseState.enabled = cruise
-    cs.update_ext(ret, self.parsers)
+    cs.update_ext(ret, ret_sp, self.parsers)
     return [(be.type, be.pressed) for be in ret.buttonEvents]
 
   def test_off_emits_nothing(self):

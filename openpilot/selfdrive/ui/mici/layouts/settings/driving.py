@@ -27,9 +27,16 @@ class DrivingLayoutMici(NavScroller):
                                                                     "It will not slow for stop lights, stop signs or curves.\n" +
                                                                     "Above 20 mph (30 km/h), tap MAX to show it, then again to switch.\n" +
                                                                     "The set speed and distance bars are light blue while it is on.")
+    self._set_speed_assist_toggle = BigParamControl("set speed assist", "SetSpeedAssist",
+                                                    description="Speed up toward the set speed when only the driving model\n" +
+                                                                "holds the car back. Never past the set speed or a lead car.\n" +
+                                                                "Works above 5 mph (8 km/h).")
     ldw_toggle = BigParamControl("lane departure warnings", "IsLdwEnabled",
                                  description="Warn when you drift across a detected lane line.\n" +
                                              "Only above 31 mph (50 km/h), with no turn signal.")
+    always_show_set_speed_toggle = BigParamControl("always show set speed", "AlwaysShowSetSpeed",
+                                                   description="Keep a small set speed in the top corner while engaged,\n" +
+                                                               "instead of hiding it a few seconds after a change.")
     always_on_dm_toggle = BigParamControl("always-on driver monitor", "AlwaysOnDM", description="Monitor the driver even when sunnypilot is not engaged.")
     green_light_chime = BigParamControl("green light chime", "GreenLightAlert")
     enable_openpilot = BigParamControl("enable sunnypilot", "OpenpilotEnabledToggle", toggle_callback=restart_needed_callback,
@@ -42,6 +49,8 @@ class DrivingLayoutMici(NavScroller):
       self._initial_cruise_speed,
       self._curve_speed_toggle,
       self._model_controls_speed_toggle,
+      self._set_speed_assist_toggle,
+      always_show_set_speed_toggle,
       always_on_dm_toggle,
       ldw_toggle,
       green_light_chime,
@@ -52,7 +61,9 @@ class DrivingLayoutMici(NavScroller):
     self._refresh_toggles = (
       ("CurveSpeedControl", self._curve_speed_toggle),
       ("LegacySpeedControl", self._model_controls_speed_toggle),
+      ("SetSpeedAssist", self._set_speed_assist_toggle),
       ("IsLdwEnabled", ldw_toggle),
+      ("AlwaysShowSetSpeed", always_show_set_speed_toggle),
       ("AlwaysOnDM", always_on_dm_toggle),
       ("GreenLightAlert", green_light_chime),
       ("OpenpilotEnabledToggle", enable_openpilot),
@@ -84,12 +95,12 @@ class DrivingLayoutMici(NavScroller):
     ui_state.update_params()
     self._initial_cruise_speed.refresh()
 
-    # CP gating: personality and curve speed control only apply with OP longitudinal control.
+    # CP gating: personality, curve speed control and set speed assist only apply with OP longitudinal control.
     # Hide-only -- do NOT delete the param (that clobbers a value set via sunnylink); the
     # refresh loop below mirrors the param back into the widget when it's shown again.
     if ui_state.CP is not None:
       long_avail = ui_state.has_longitudinal_control
-      for w in (self._personality_toggle, self._curve_speed_toggle, self._model_controls_speed_toggle):
+      for w in (self._personality_toggle, self._curve_speed_toggle, self._model_controls_speed_toggle, self._set_speed_assist_toggle):
         w.set_visible(long_avail)
       # like the sunnylink setting, this only changes while parked
       self._model_controls_speed_toggle.set_enabled(lambda: ui_state.is_offroad())

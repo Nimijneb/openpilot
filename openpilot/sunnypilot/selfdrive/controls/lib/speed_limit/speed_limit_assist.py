@@ -45,6 +45,21 @@ CRUISE_BUTTONS_PLUS = (ButtonType.accelCruise, ButtonType.resumeCruise)
 CRUISE_BUTTONS_MINUS = (ButtonType.decelCruise, ButtonType.setCruise)
 CRUISE_BUTTON_CONFIRM_HOLD = 0.5  # secs.
 
+# Fork: deny a posted-limit change on a stock-harness Rivian. A stalk-down tap (decelCruise) within
+# DENY_WINDOW of a new limit keeps the previous limit until the posted limit changes again; a
+# stalk-up (accelCruise) release takes the denied limit after all. Rivian only: on other brands
+# decelCruise is the button that *confirms* a lower limit, so it cannot also deny one.
+DENY_WINDOW = 10.  # secs.
+# Fork: on a stock-harness Rivian a *lower* posted limit waits this long before it applies, so a misread
+# (e.g. a frontage-road sign) can be denied before the truck starts slowing. Higher limits apply at once.
+DROP_GRACE_PERIOD = 5.  # secs.
+DENY_BUTTONS = (ButtonType.decelCruise,)
+# Fork (stock-harness Rivian): outside DENY_WINDOW, a stalk-down tap while driving above or below the applied limit keeps
+# the current speed until a new limit is posted. Above: the driver throttled up because the camera missed a higher sign.
+# Below: the driver braked (ACC drops), tapped down to re-engage, then tapped again to stay at the slower speed.
+KEEP_SPEED_MIN_MARGIN = 1. * CV.MPH_TO_MS  # m/s away from the applied limit before a tap keeps the current speed
+UNDENY_BUTTONS = (ButtonType.accelCruise,)
+
 
 class SpeedLimitAssist:
   _speed_limit_final_last: float
@@ -93,6 +108,24 @@ class SpeedLimitAssist:
     self._minus_hold = 0.
     self._release_toggle_prev = 0
 
+    # Deny state (see DENY_WINDOW)
+    self._deny_request = False
+    self._undeny_request = False
+    self._raw_limit_prev = 0.
+    self._limit_before_change = 0.
+    self._limit_change_frame = -1
+    self._denied_limit = 0.
+    self._held_limit = 0.
+    self._applied_limit = 0.       # the limit SLA actually drove to last frame
+    self._applied_limit_prev = 0.
+    self._pending_limit = 0.       # a lower limit waiting out DROP_GRACE_PERIOD, 0 if none
+    self._kept_speed = 0.          # speed kept by a stalk-down tap above or below the limit, 0 if none
+    self._kept_for_limit = 0.      # the posted limit when that speed was kept; a different one ends it
+    self._kept_prev = 0.
+    self._pending_time_left = 0.
+    self._denied_prev = False
+    self._pending_prev = False
+
     # TODO-SP: SLA's own output_a_target for planner
     # Solution functions mapped to respective states
     self.acceleration_solutions = {
@@ -110,14 +143,24 @@ class SpeedLimitAssist:
 
   @property
   def v_cruise_cluster_changed(self) -> bool:
+    # Fork: on a Rivian the stalk set speed is only a fallback, and a stalk-down tap bumps it to the current speed.
+    # That must never read as the driver taking over, or the tap that should keep the held limit switches assist off.
+    if self.CP.brand == 'rivian':
+      return False
     return bool(self.v_cruise_cluster_conv != self.prev_v_cruise_cluster_conv)
 
   @property
   def target_set_speed_confirmed(self) -> bool:
+    # Fork: on a stock-harness Rivian the comma cannot see the truck's cluster set speed, so skip the
+    # driver-confirmation step and apply the speed limit directly.
+    if self.CP.brand == 'rivian':
+      return True
     return bool(self.v_cruise_cluster_conv == self.target_set_speed_conv)
 
   @property
   def v_cruise_cluster_below_confirm_speed_threshold(self) -> bool:
+    if self.CP.brand == 'rivian':
+      return False  # the cluster set speed is not visible; nothing to confirm against
     return bool(self.v_cruise_cluster_conv < CONFIRM_SPEED_THRESHOLD[self.is_metric])
 
   def update_active_event(self, events_sp: EventsSP) -> None:
@@ -157,6 +200,114 @@ class SpeedLimitAssist:
     if any((released >> b) & 1 for b in CRUISE_BUTTONS_MINUS):
       self._minus_hold = max(self._minus_hold, now + CRUISE_BUTTON_CONFIRM_HOLD)
 
+    # consumed by the next update() (plannerd polls buttons faster than modelV2 arrives)
+    if any((released >> b) & 1 for b in DENY_BUTTONS):
+      self._deny_request = True
+    if any((released >> b) & 1 for b in UNDENY_BUTTONS):
+      self._undeny_request = True
+
+  @property
+  def deny_supported(self) -> bool:
+    return self.CP.brand == 'rivian'
+
+  @property
+  def speed_limit_denied(self) -> bool:
+    return self._denied_limit > 0.
+
+  @property
+  def speed_limit_pending(self) -> bool:
+    return self._pending_limit > 0.
+
+  @property
+  def speed_kept(self) -> bool:
+    return self._kept_speed > 0.
+
+  @property
+  def kept_speed(self) -> float:
+    return self._kept_speed
+
+  @property
+  def pending_limit(self) -> float:
+    return self._pending_limit
+
+  @property
+  def pending_time_left(self) -> float:
+    return self._pending_time_left
+
+  @property
+  def held_limit(self) -> float:
+    """The limit being driven to instead of the posted one (while a drop is pending or denied), else 0."""
+    return self._applied_limit if (self.speed_limit_pending or self.speed_limit_denied) else 0.
+
+  def _apply_deny(self, speed_limit_final_last: float) -> float:
+    """Returns the limit SLA should drive to. On a stock-harness Rivian:
+    - a lower posted limit is held off for DROP_GRACE_PERIOD (the previous limit is kept meanwhile);
+    - a stalk-down tap within DENY_WINDOW of a change keeps the previous limit until a different one is posted;
+    - any other stalk-down tap while driving more than KEEP_SPEED_MIN_MARGIN above or below the applied limit keeps the
+      current speed until a different limit is posted (a higher sign the camera missed, or a slower road)."""
+    deny, undeny = self._deny_request, self._undeny_request
+    self._deny_request = self._undeny_request = False
+    if not self.deny_supported:
+      return speed_limit_final_last
+
+    limit = speed_limit_final_last
+    if not self.long_enabled:
+      # grace and deny only apply to changes seen while engaged: on (re-)engage the posted limit applies at once
+      self._raw_limit_prev = self._applied_limit = self._limit_before_change = limit
+      self._limit_change_frame = -1
+      self._denied_limit = self._held_limit = 0.
+      self._pending_limit, self._pending_time_left = 0., 0.
+      self._kept_speed = self._kept_for_limit = 0.
+      return limit
+
+    if abs(limit - self._raw_limit_prev) > 0.1:
+      # measured against what was actually being driven, so a pending or denied limit is never "the previous one"
+      self._limit_before_change = self._applied_limit
+      self._limit_change_frame = self.frame
+      self._raw_limit_prev = limit
+
+    since_change = (self.frame - self._limit_change_frame) * DT_MDL if self._limit_change_frame >= 0 else float('inf')
+    is_change = limit > 0. and self._limit_before_change > 0. and abs(limit - self._limit_before_change) > 0.1
+
+    # a posted limit other than the denied one ends the deny
+    if self.speed_limit_denied and abs(limit - self._denied_limit) > 0.1:
+      self._denied_limit = 0.
+
+    # a posted limit other than the one seen when the speed was kept ends the kept speed
+    if self.speed_kept and abs(limit - self._kept_for_limit) > 0.1:
+      self._kept_speed = self._kept_for_limit = 0.
+
+    if undeny:
+      self._denied_limit = 0.
+      self._kept_speed = self._kept_for_limit = 0.
+    elif deny and self.is_enabled and is_change and since_change <= DENY_WINDOW:
+      self._denied_limit = limit
+      self._held_limit = self._limit_before_change
+    elif deny and self.is_enabled and limit > 0.:
+      speed_conv = CV.MS_TO_KPH if self.is_metric else CV.MS_TO_MPH
+      v_keep = round(self.v_ego * speed_conv) / speed_conv
+      if abs(v_keep - self._applied_limit) > KEEP_SPEED_MIN_MARGIN and v_keep >= LIMIT_MIN_SPEED:
+        self._kept_speed = v_keep
+        self._kept_for_limit = limit
+        self._denied_limit = 0.  # keeping the current speed replaces an earlier deny
+
+    is_drop = is_change and limit < self._limit_before_change
+    if self.speed_limit_denied:
+      out = self._held_limit
+      self._pending_limit, self._pending_time_left = 0., 0.
+    elif self.speed_kept:
+      out = self._kept_speed
+      self._pending_limit, self._pending_time_left = 0., 0.
+    elif is_drop and since_change < DROP_GRACE_PERIOD:
+      out = self._limit_before_change
+      self._pending_limit, self._pending_time_left = limit, DROP_GRACE_PERIOD - since_change
+    else:
+      out = limit
+      self._pending_limit, self._pending_time_left = 0., 0.
+
+    self._applied_limit = out
+    return out
+
   def _get_button_release(self, req_plus: bool, req_minus: bool) -> bool:
     now = time.monotonic()
     if req_plus and now <= self._plus_hold:
@@ -192,6 +343,8 @@ class SpeedLimitAssist:
 
   @property
   def apply_confirm_speed_threshold(self) -> bool:
+    if self.CP.brand == 'rivian':
+      return False  # no confirmation prompts on a stock-harness Rivian
     # below CST: always require user confirmation
     if self.v_cruise_cluster_below_confirm_speed_threshold:
       return True
@@ -360,7 +513,31 @@ class SpeedLimitAssist:
 
     return enabled, active
 
+  def _update_events_deny(self, events_sp: EventsSP) -> None:
+    """Rivian: notify on the limit actually applied (not the raw posted one), plus the pending-drop and deny cues."""
+    if self.state == SpeedLimitAssistState.pending and self._state_prev != SpeedLimitAssistState.pending:
+      events_sp.add(EventNameSP.speedLimitPending)
+
+    if self.is_enabled:
+      if self.speed_limit_pending:
+        events_sp.add(EventNameSP.speedLimitDropPending)
+      if self.speed_limit_denied and not self._denied_prev:
+        events_sp.add(EventNameSP.speedLimitDenied)
+      if self.speed_kept and abs(self._kept_speed - self._kept_prev) > 0.1:
+        events_sp.add(EventNameSP.speedLimitSpeedKept)
+
+    if self.is_active and not self.speed_limit_pending and not self.speed_limit_denied and not self.speed_kept:
+      if self._state_prev not in ACTIVE_STATES:
+        self.update_active_event(events_sp)
+      elif self._applied_limit > 0 and abs(self._applied_limit - self._applied_limit_prev) > 0.1:
+        if not self._pending_prev:  # the countdown alert just told the driver, don't repeat it
+          self.update_active_event(events_sp)
+
   def update_events(self, events_sp: EventsSP) -> None:
+    if self.deny_supported:
+      self._update_events_deny(events_sp)
+      return
+
     if self.state == SpeedLimitAssistState.preActive:
       events_sp.add(EventNameSP.speedLimitPreActive)
 
@@ -387,10 +564,10 @@ class SpeedLimitAssist:
 
     self._has_speed_limit = has_speed_limit
     self._speed_limit = speed_limit
-    self._speed_limit_final_last = speed_limit_final_last
     self._distance = distance
 
     self.update_params()
+    self._speed_limit_final_last = self._apply_deny(speed_limit_final_last)
     self.update_calculations(v_cruise_cluster)
 
     self._state_prev = self.state
@@ -408,6 +585,10 @@ class SpeedLimitAssist:
     self.prev_target_set_speed_conv = self.target_set_speed_conv
     self.prev_v_cruise_cluster_conv = self.v_cruise_cluster_conv
     self.prev_speed_limit_final_last_conv = self.speed_limit_final_last_conv
+    self._applied_limit_prev = self._applied_limit
+    self._denied_prev = self.speed_limit_denied
+    self._pending_prev = self.speed_limit_pending
+    self._kept_prev = self._kept_speed
 
     self.output_v_target = self.get_v_target_from_control()
     self.output_a_target = self.get_a_target_from_control()

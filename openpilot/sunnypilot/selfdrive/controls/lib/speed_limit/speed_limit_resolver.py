@@ -18,6 +18,7 @@ from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.common import Polic
 
 SpeedLimitSource = custom.LongitudinalPlanSP.SpeedLimit.Source
 
+CAR_LIMIT_STALE_TIME = 30.  # s
 ALL_SOURCES = tuple(SpeedLimitSource.schema.enumerants.values())
 
 
@@ -56,6 +57,8 @@ class SpeedLimitResolver:
       Policy.combined: [SpeedLimitSource.car, SpeedLimitSource.map],
     }
     self.source = SpeedLimitSource.none
+    self._car_limit = 0.
+    self._car_limit_frame = 0  # frame the car's limit last changed
     for source in ALL_SOURCES:
       self._reset_limit_sources(source)
 
@@ -113,6 +116,9 @@ class SpeedLimitResolver:
   def _get_from_car_state(self, sm: messaging.SubMaster) -> None:
     self._reset_limit_sources(SpeedLimitSource.car)
     self.limit_solutions[SpeedLimitSource.car] = sm['carStateSP'].speedLimit
+    if abs(self.limit_solutions[SpeedLimitSource.car] - self._car_limit) > 0.01:
+      self._car_limit = self.limit_solutions[SpeedLimitSource.car]
+      self._car_limit_frame = self.frame
     self.distance_solutions[SpeedLimitSource.car] = 0.
 
   def _get_from_map_data(self, sm: messaging.SubMaster) -> None:
@@ -160,6 +166,12 @@ class SpeedLimitResolver:
         if self.limit_solutions[source] > 0.:
           return source
       return SpeedLimitSource.none
+
+    # a camera sign that hasn't changed for a long time may be stale (held across a merge or a long unsigned road):
+    # when the map has a limit, trust the map over it
+    car_age = (self.frame - self._car_limit_frame) * DT_MDL
+    if car_age > CAR_LIMIT_STALE_TIME and self.limit_solutions[SpeedLimitSource.car] > 0. and self.limit_solutions[SpeedLimitSource.map] > 0.:
+      return SpeedLimitSource.map
 
     sources_with_limits = [(s, limit) for s, limit in [(s, self.limit_solutions[s]) for s in sources_for_policy] if limit > 0.]
     if sources_with_limits:

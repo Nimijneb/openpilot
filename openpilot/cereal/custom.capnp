@@ -309,6 +309,11 @@ struct LongitudinalPlanSP @0xf35cc4560bbf6ec2 {
       active @2 :Bool;
       vTarget @3 :Float32;
       aTarget @4 :Float32;
+      # fork (stock-harness Rivian deny / drop grace period)
+      pendingLimit @5 :Float32;     # lower posted limit waiting to apply, 0 if none
+      pendingTimeLeft @6 :Float32;  # secs until pendingLimit applies
+      heldLimit @7 :Float32;        # limit driven to instead of the posted one (pending or denied), 0 if none
+      denied @8 :Bool;
     }
 
     enum Source {
@@ -399,6 +404,10 @@ struct OnroadEventSP @0xda96579883444c35 {
     jetlinkReady @35;
     jetlinkLinkLost @36;
     jetlinkChime @37;
+    speedLimitDropPending @38;  # fork: stock-harness Rivian, a lower limit is waiting out its grace period
+    speedLimitDenied @39;       # fork: stock-harness Rivian, a stalk-down tap kept the previous limit
+    accTurnedOffByCar @40;  # Rivian: the stock ACM left ACC on its own while openpilot was engaged
+    speedLimitSpeedKept @41;    # fork: stock-harness Rivian, a stalk-down tap off the limit kept the current speed
   }
 }
 
