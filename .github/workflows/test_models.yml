@@ -1,9 +1,11 @@
 name: Test Models Compatibility With Tinygrad Changes
 on:
-  pull_request:
-    paths:
-      - 'tinygrad_repo'
-      - 'openpilot/sunnypilot/modeld_v2/**'
+  # Runs only when started by hand (Actions > Test Models Compatibility With Tinygrad Changes > Run workflow).
+  # To run it on pull requests again, add back:
+  #   pull_request:
+  #     paths:
+  #       - 'tinygrad_repo'
+  #       - 'openpilot/sunnypilot/modeld_v2/**'
   workflow_dispatch:
 
 env:
