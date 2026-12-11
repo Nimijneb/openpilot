@@ -40,7 +40,8 @@ def speed_limit_adjust_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.
 
 
 def _limit_str(v: float, metric: bool) -> str:
-  return f"{math.floor(v * (CV.MS_TO_KPH if metric else CV.MS_TO_MPH) + 0.5)} {'km/h' if metric else 'mph'}"
+  # rounds down like the set speed chip, so 38.5 mph reads 38 in both places
+  return f"{math.floor(v * (CV.MS_TO_KPH if metric else CV.MS_TO_MPH) + 0.01)} {'km/h' if metric else 'mph'}"
 
 
 def speed_limit_active_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int,

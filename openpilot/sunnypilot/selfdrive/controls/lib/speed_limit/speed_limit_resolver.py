@@ -4,6 +4,7 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and a number of other contributors.
 This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
+import math
 import time
 
 import openpilot.cereal.messaging as messaging
@@ -109,6 +110,15 @@ class SpeedLimitResolver:
     else:
       raise NotImplementedError("Offset not supported")
 
+  def _rounded_down_offset(self, offset: float) -> float:
+    # The limit plus its offset lands on a whole mph (or km/h), rounded down: a 35 mph limit with a 10% offset holds 38,
+    # not 38.5, so the speed held, the alert and the set speed chip all agree on 38.
+    if offset == 0. or self.speed_limit <= 0.:
+      return offset
+    conv = CV.MS_TO_KPH if self.is_metric else CV.MS_TO_MPH
+    final = math.floor((self.speed_limit + offset) * conv + 0.01) / conv
+    return float(final - self.speed_limit)
+
   def _reset_limit_sources(self, source: custom.LongitudinalPlanSP.SpeedLimit.Source) -> None:
     self.limit_solutions[source] = 0.
     self.distance_solutions[source] = 0.
@@ -195,7 +205,7 @@ class SpeedLimitResolver:
     self.update_params()
 
     self.speed_limit, self.distance, self.source = self._resolve_limit_sources(sm)
-    self.speed_limit_offset = self._get_speed_limit_offset()
+    self.speed_limit_offset = self._rounded_down_offset(self._get_speed_limit_offset())
 
     self.update_speed_limit_states()
 

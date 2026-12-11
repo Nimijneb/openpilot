@@ -128,7 +128,9 @@ class HudRenderer(Widget):
         return cluster_speed
       assist = ui_state.sm['longitudinalPlanSP'].speedLimit.assist
       if assist.enabled and 0 < assist.vTarget < 250 / 3.6:
-        return assist.vTarget * 3.6
+        # rounded down to a whole mph or km/h, like the speed limit alerts: a 38.5 mph target reads 38 in both
+        conv = CV.MS_TO_KPH if ui_state.is_metric else CV.MS_TO_MPH
+        return math.floor(assist.vTarget * conv + 0.01) / conv * 3.6
     except Exception:
       pass
     return cluster_speed
