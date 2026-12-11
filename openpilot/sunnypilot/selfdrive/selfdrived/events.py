@@ -75,6 +75,17 @@ def speed_limit_denied_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.
     Priority.LOW, VisualAlert.none, AudibleAlertSP.promptSingleLow, 4.)
 
 
+def speed_limit_speed_kept_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int,
+                                 personality) -> Alert:
+  v = sm['longitudinalPlanSP'].speedLimit.assist.vTarget
+  text = f"Keeping {_limit_str(v, metric)}" if 0 < v < 250 / 3.6 else "Keeping your speed"
+  return Alert(
+    text,
+    "Until the next speed limit sign",
+    AlertStatus.normal, AlertSize.mid,
+    Priority.LOW, VisualAlert.none, AudibleAlertSP.promptSingleLow, 4.)
+
+
 def speed_limit_pre_active_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
   speed_conv = CV.MS_TO_KPH if metric else CV.MS_TO_MPH
   v_cruise_cluster = CS.vCruiseCluster
@@ -268,6 +279,10 @@ EVENTS_SP: dict[int, dict[str, Alert | AlertCallbackType]] = {
 
   EventNameSP.speedLimitDenied: {
     ET.WARNING: speed_limit_denied_alert,
+  },
+
+  EventNameSP.speedLimitSpeedKept: {
+    ET.WARNING: speed_limit_speed_kept_alert,
   },
 
   EventNameSP.speedLimitPending: {

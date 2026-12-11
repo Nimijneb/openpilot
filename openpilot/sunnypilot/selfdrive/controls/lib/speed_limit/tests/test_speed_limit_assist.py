@@ -510,6 +510,81 @@ class TestSpeedLimitDenyRivian(OpenpilotTestCase):
     assert not self.sla.speed_limit_denied
     assert self.sla.output_v_target == SPEED_LIMITS['city']
 
+  def test_tap_above_limit_keeps_current_speed(self):
+    # the camera missed a higher sign: the driver throttles up to 47 mph in a held 35 and taps the stalk down
+    v_driver = 47 * CV.MPH_TO_MS
+    self._drive_at(SPEED_LIMITS['city'])
+    self._step(SPEED_LIMITS['city'], frames=int((DENY_WINDOW + 1) / DT_MDL))
+    self._step(SPEED_LIMITS['city'], frames=5, v_ego=v_driver)
+    self._tap(ButtonType.decelCruise)
+    self._step(SPEED_LIMITS['city'], frames=int(60 / DT_MDL), v_ego=v_driver)
+    assert self.sla.speed_kept
+    assert abs(self.sla.output_v_target - v_driver) < 0.01
+    assert not self.sla.speed_limit_denied
+    assert self.sla.held_limit == 0.  # the sign still shows the posted limit
+
+  def test_kept_speed_ends_on_next_posted_limit(self):
+    v_driver = 47 * CV.MPH_TO_MS
+    self._drive_at(SPEED_LIMITS['city'])
+    self._step(SPEED_LIMITS['city'], frames=int((DENY_WINDOW + 1) / DT_MDL), v_ego=v_driver)
+    self._tap(ButtonType.decelCruise)
+    self._step(SPEED_LIMITS['city'], v_ego=v_driver)
+    assert self.sla.speed_kept
+
+    self._step(SPEED_LIMITS['highway'], v_ego=v_driver)
+    assert not self.sla.speed_kept
+    assert self.sla.output_v_target == SPEED_LIMITS['highway']
+
+  def test_kept_speed_lower_next_limit_still_gets_grace(self):
+    v_driver = 47 * CV.MPH_TO_MS
+    self._drive_at(SPEED_LIMITS['city'])
+    self._step(SPEED_LIMITS['city'], frames=int((DENY_WINDOW + 1) / DT_MDL), v_ego=v_driver)
+    self._tap(ButtonType.decelCruise)
+    self._step(SPEED_LIMITS['city'], v_ego=v_driver)
+    self._step(SPEED_LIMITS['residential'], v_ego=v_driver)
+    assert not self.sla.speed_kept
+    assert self.sla.speed_limit_pending
+    assert abs(self.sla.output_v_target - v_driver) < 0.01  # the drop from the kept speed waits out its grace
+
+  def test_tap_at_limit_keeps_nothing(self):
+    self._drive_at(SPEED_LIMITS['city'])
+    self._step(SPEED_LIMITS['city'], frames=int((DENY_WINDOW + 1) / DT_MDL))
+    self._step(SPEED_LIMITS['city'], v_ego=SPEED_LIMITS['city'] + 0.3)  # under the 1 mph margin
+    self._tap(ButtonType.decelCruise)
+    self._step(SPEED_LIMITS['city'], v_ego=SPEED_LIMITS['city'] + 0.3)
+    assert not self.sla.speed_kept
+    assert self.sla.output_v_target == SPEED_LIMITS['city']
+
+  def test_tap_soon_after_new_sign_still_denies(self):
+    self._drive_at(SPEED_LIMITS['highway'])
+    self._step(SPEED_LIMITS['city'], frames=int((DROP_GRACE_PERIOD + 1) / DT_MDL), v_ego=SPEED_LIMITS['highway'])
+    self._tap(ButtonType.decelCruise)
+    self._step(SPEED_LIMITS['city'], v_ego=SPEED_LIMITS['highway'])
+    assert self.sla.speed_limit_denied
+    assert not self.sla.speed_kept
+
+  def test_kept_speed_clears_on_disengage(self):
+    v_driver = 47 * CV.MPH_TO_MS
+    self._drive_at(SPEED_LIMITS['city'])
+    self._step(SPEED_LIMITS['city'], frames=int((DENY_WINDOW + 1) / DT_MDL), v_ego=v_driver)
+    self._tap(ButtonType.decelCruise)
+    self._step(SPEED_LIMITS['city'], v_ego=v_driver)
+    assert self.sla.speed_kept
+    self.sla.update(False, False, v_driver, 0, SPEED_LIMITS['freeway'], SPEED_LIMITS['city'], SPEED_LIMITS['city'], True, 0,
+                    self.events_sp)
+    assert not self.sla.speed_kept
+
+  def test_kept_speed_event_once(self):
+    v_driver = 47 * CV.MPH_TO_MS
+    self._drive_at(SPEED_LIMITS['city'])
+    self._step(SPEED_LIMITS['city'], frames=int((DENY_WINDOW + 1) / DT_MDL), v_ego=v_driver)
+    self._tap(ButtonType.decelCruise)
+    names = self._step_events(SPEED_LIMITS['city'], v_ego=v_driver)
+    assert EventNameSP.speedLimitSpeedKept in names
+    assert EventNameSP.speedLimitActive not in names  # not announced as a speed limit
+    names = self._step_events(SPEED_LIMITS['city'], v_ego=v_driver)
+    assert EventNameSP.speedLimitSpeedKept not in names
+
   def test_events(self):
     self._drive_at(SPEED_LIMITS['highway'])
     names = self._step_events(SPEED_LIMITS['city'], v_ego=SPEED_LIMITS['highway'])

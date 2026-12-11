@@ -54,6 +54,9 @@ DENY_WINDOW = 10.  # secs.
 # (e.g. a frontage-road sign) can be denied before the truck starts slowing. Higher limits apply at once.
 DROP_GRACE_PERIOD = 5.  # secs.
 DENY_BUTTONS = (ButtonType.decelCruise,)
+# Fork (stock-harness Rivian): outside DENY_WINDOW, a stalk-down tap while driving above the applied limit (driver on
+# the throttle because the camera missed a higher sign) keeps the current speed until a new limit is posted.
+KEEP_SPEED_MIN_MARGIN = 1. * CV.MPH_TO_MS  # m/s over the applied limit before a tap keeps the current speed
 UNDENY_BUTTONS = (ButtonType.accelCruise,)
 
 
@@ -115,6 +118,9 @@ class SpeedLimitAssist:
     self._applied_limit = 0.       # the limit SLA actually drove to last frame
     self._applied_limit_prev = 0.
     self._pending_limit = 0.       # a lower limit waiting out DROP_GRACE_PERIOD, 0 if none
+    self._kept_speed = 0.          # speed kept by a stalk-down tap above the limit, 0 if none
+    self._kept_for_limit = 0.      # the posted limit when that speed was kept; a different one ends it
+    self._kept_prev = 0.
     self._pending_time_left = 0.
     self._denied_prev = False
     self._pending_prev = False
@@ -212,6 +218,14 @@ class SpeedLimitAssist:
     return self._pending_limit > 0.
 
   @property
+  def speed_kept(self) -> bool:
+    return self._kept_speed > 0.
+
+  @property
+  def kept_speed(self) -> float:
+    return self._kept_speed
+
+  @property
   def pending_limit(self) -> float:
     return self._pending_limit
 
@@ -227,7 +241,9 @@ class SpeedLimitAssist:
   def _apply_deny(self, speed_limit_final_last: float) -> float:
     """Returns the limit SLA should drive to. On a stock-harness Rivian:
     - a lower posted limit is held off for DROP_GRACE_PERIOD (the previous limit is kept meanwhile);
-    - a stalk-down tap within DENY_WINDOW of a change keeps the previous limit until a different one is posted."""
+    - a stalk-down tap within DENY_WINDOW of a change keeps the previous limit until a different one is posted;
+    - any other stalk-down tap while driving above the applied limit keeps the current speed until a different
+      limit is posted (for a higher sign the camera missed)."""
     deny, undeny = self._deny_request, self._undeny_request
     self._deny_request = self._undeny_request = False
     if not self.deny_supported:
@@ -240,6 +256,7 @@ class SpeedLimitAssist:
       self._limit_change_frame = -1
       self._denied_limit = self._held_limit = 0.
       self._pending_limit, self._pending_time_left = 0., 0.
+      self._kept_speed = self._kept_for_limit = 0.
       return limit
 
     if abs(limit - self._raw_limit_prev) > 0.1:
@@ -255,15 +272,30 @@ class SpeedLimitAssist:
     if self.speed_limit_denied and abs(limit - self._denied_limit) > 0.1:
       self._denied_limit = 0.
 
+    # a posted limit other than the one seen when the speed was kept ends the kept speed
+    if self.speed_kept and abs(limit - self._kept_for_limit) > 0.1:
+      self._kept_speed = self._kept_for_limit = 0.
+
     if undeny:
       self._denied_limit = 0.
+      self._kept_speed = self._kept_for_limit = 0.
     elif deny and self.is_enabled and is_change and since_change <= DENY_WINDOW:
       self._denied_limit = limit
       self._held_limit = self._limit_before_change
+    elif deny and self.is_enabled and limit > 0.:
+      speed_conv = CV.MS_TO_KPH if self.is_metric else CV.MS_TO_MPH
+      v_keep = round(self.v_ego * speed_conv) / speed_conv
+      if v_keep > self._applied_limit + KEEP_SPEED_MIN_MARGIN:
+        self._kept_speed = v_keep
+        self._kept_for_limit = limit
+        self._denied_limit = 0.  # keeping the current speed replaces an earlier deny
 
     is_drop = is_change and limit < self._limit_before_change
     if self.speed_limit_denied:
       out = self._held_limit
+      self._pending_limit, self._pending_time_left = 0., 0.
+    elif self.speed_kept:
+      out = self._kept_speed
       self._pending_limit, self._pending_time_left = 0., 0.
     elif is_drop and since_change < DROP_GRACE_PERIOD:
       out = self._limit_before_change
@@ -490,8 +522,10 @@ class SpeedLimitAssist:
         events_sp.add(EventNameSP.speedLimitDropPending)
       if self.speed_limit_denied and not self._denied_prev:
         events_sp.add(EventNameSP.speedLimitDenied)
+      if self.speed_kept and abs(self._kept_speed - self._kept_prev) > 0.1:
+        events_sp.add(EventNameSP.speedLimitSpeedKept)
 
-    if self.is_active and not self.speed_limit_pending and not self.speed_limit_denied:
+    if self.is_active and not self.speed_limit_pending and not self.speed_limit_denied and not self.speed_kept:
       if self._state_prev not in ACTIVE_STATES:
         self.update_active_event(events_sp)
       elif self._applied_limit > 0 and abs(self._applied_limit - self._applied_limit_prev) > 0.1:
@@ -553,6 +587,7 @@ class SpeedLimitAssist:
     self._applied_limit_prev = self._applied_limit
     self._denied_prev = self.speed_limit_denied
     self._pending_prev = self.speed_limit_pending
+    self._kept_prev = self._kept_speed
 
     self.output_v_target = self.get_v_target_from_control()
     self.output_a_target = self.get_a_target_from_control()
