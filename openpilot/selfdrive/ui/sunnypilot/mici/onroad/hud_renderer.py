@@ -6,12 +6,13 @@ See the LICENSE.md file in the root directory for more details.
 """
 import raylib_nb as rl
 
-from openpilot.selfdrive.ui.mici.onroad.hud_renderer import HudRenderer
+from openpilot.selfdrive.ui.mici.onroad.hud_renderer import HudRenderer, WHEEL_SIZE
 from openpilot.selfdrive.ui.sunnypilot.onroad.blind_spot_indicators import BlindSpotIndicators
 from openpilot.selfdrive.ui.sunnypilot.onroad.lane_centering_indicator import LaneCenteringIndicator
 from openpilot.selfdrive.ui.sunnypilot.onroad.model_speed_button import ModelSpeedButton, MODEL_OFF_COLOR
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import MousePos
+from openpilot.system.ui.lib.text_measure import measure_text_cached
 
 # tap target over the MAX box in the top-left corner (the box is about 162 px wide and ends near 145 px down)
 MAX_TAP_WIDTH = 162
@@ -50,6 +51,38 @@ class HudRendererSP(HudRenderer):
     super()._render(rect)
     self.blind_spot_indicators.render(rect)
     self.lane_centering_indicator.render(rect)
+    if ui_state.jetlink is not None:
+      self._draw_jetlink_status(rect)
+
+  def _draw_jetlink_status(self, rect: rl.Rectangle) -> None:
+    """Draw the Jetlink 'J' badge in the upper right, the same size as the steering wheel."""
+    jetlink = ui_state.jetlink
+    if jetlink is None:
+      return
+
+    # Status based on the phase Jetlink reports (jetlink.openpilot.status.PHASES).
+    phase = jetlink.phase
+    if phase == 'active':
+      color = rl.Color(21, 197, 165, 255)     # green
+    elif phase in ('failed', 'unavailable', 'reconnecting'):
+      color = rl.Color(218, 86, 67, 255)      # orange/red
+    elif phase in ('preparing', 'connecting', 'prepared', 'waiting'):
+      color = rl.Color(218, 202, 37, 255)     # yellow
+    else:
+      color = rl.Color(255, 255, 255, 255)
+
+    # match the steering wheel's footprint
+    badge = WHEEL_SIZE
+    # the confidence ball owns the right edge; sit just inside it
+    x = rect.x + rect.width - 44 - badge
+    y = rect.y + 6
+    center = rl.Vector2(x + badge / 2, y + badge / 2)
+    rl.draw_circle_v(center, badge / 2, rl.Color(0, 0, 0, 166))
+
+    text_size = int(badge * 0.66)
+    text_size_measured = measure_text_cached(self._font_bold, "J", text_size)
+    text_pos = rl.Vector2(center.x - text_size_measured.x / 2, center.y - text_size_measured.y / 2)
+    rl.draw_text_ex(self._font_bold, "J", text_pos, text_size, 0, color)
 
   def _max_tap_rect(self) -> rl.Rectangle:
     return rl.Rectangle(self._rect.x, self._rect.y, MAX_TAP_WIDTH, MAX_TAP_HEIGHT)
