@@ -24,6 +24,7 @@ from openpilot.sunnypilot.selfdrive.controls.lib.set_speed_assist import SetSpee
 J_CRUISE_VALS = [1.6, 1.2, 0.8, 0.6]
 J_CRUISE_BP = [0., 10.0, 25., 40.]
 A_CRUISE_MIN = -0.5
+A_FORCE_DECEL_MIN = -1.2  # unresponsive driver, soft disable
 CONTROL_N_T_IDX = ModelConstants.T_IDXS[:CONTROL_N]
 
 # sunnypilot "Use Legacy (Chill) Speed Control" on: the cruise limits of the Chill planner that upstream
@@ -117,7 +118,8 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     personality = sm['selfdriveState'].personality
     v_cruise_kph = min(sm['carState'].vCruise, V_CRUISE_MAX)
     v_cruise = v_cruise_kph * CV.KPH_TO_MS
-    if sm['controlsState'].forceDecel:
+    force_decel = sm['controlsState'].forceDecel
+    if force_decel:
       v_cruise = 0.0
 
     long_control_off = sm['controlsState'].longControlState == LongCtrlState.off
@@ -184,6 +186,8 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
       max_accel = min(get_max_accel(v_ego), limit_accel_in_turns(v_ego, steer_angle_without_offset, self.CP))
       if self.source != TargetSource.cruise:
         min_accel = A_CRUISE_MIN_SPEED_CAP
+    if force_decel:
+      min_accel = A_FORCE_DECEL_MIN
     self.a_cruise = get_cruise_accel(v_cruise, v_ego, self.a_cruise, prev_output_a_target, self.dt, max_accel, min_accel)
     cruise_should_stop = should_stop(v_ego, self.a_cruise)
 
