@@ -58,6 +58,7 @@ def jetlink(monkeypatch):
   monkeypatch.setattr(ui_state, "jetlink", SimpleNamespace(phase='active'), raising=False)
   monkeypatch.setattr(ui_state, "blindspot", True, raising=False)
   monkeypatch.setattr(ui_state, "chestnut_state", ChestnutState.ACTIVE, raising=False)
+  monkeypatch.setattr(ui_state, "show_jetlink_badge", True, raising=False)
 
 
 def test_bottom_left_corner_without_navigation():
@@ -118,3 +119,11 @@ def test_draw_is_skipped_while_faded(monkeypatch):
   hud._jetlink_alpha_filter.x = 0.0
   hud._draw_jetlink_status(CAMERA)
   assert not calls
+
+
+def test_hidden_when_the_badge_toggle_is_off(monkeypatch):
+  hud = _hud()
+  monkeypatch.setattr(ui_state, "show_jetlink_badge", False, raising=False)
+  for _ in range(100):
+    alpha = hud._jetlink_alpha()
+  assert alpha < 1e-2

@@ -187,7 +187,7 @@ class HudRendererSP(HudRenderer):
     super()._render(rect)
 
     # Jetlink status indicator in upper right
-    if ui_state.jetlink is not None:
+    if ui_state.jetlink is not None and ui_state.show_jetlink_badge:
       self._draw_jetlink_status(rect)
 
     # the MAX box doubles as the "Use Legacy (Chill) Speed Control" switch while it is on screen

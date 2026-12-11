@@ -37,6 +37,9 @@ class DrivingLayoutMici(NavScroller):
     always_show_set_speed_toggle = BigParamControl("always show set speed", "AlwaysShowSetSpeed",
                                                    description="Keep a small set speed in the top corner while engaged,\n" +
                                                                "instead of hiding it a few seconds after a change.")
+    jetlink_badge_toggle = BigParamControl("show jetlink badge", "ShowJetlinkBadge",
+                                           description="Show the Jetlink J in the bottom left corner while driving.\n" +
+                                                       "Its color shows the link's state.")
     always_on_dm_toggle = BigParamControl("always-on driver monitor", "AlwaysOnDM", description="Monitor the driver even when sunnypilot is not engaged.")
     green_light_chime = BigParamControl("green light chime", "GreenLightAlert")
     enable_openpilot = BigParamControl("enable sunnypilot", "OpenpilotEnabledToggle", toggle_callback=restart_needed_callback,
@@ -51,6 +54,7 @@ class DrivingLayoutMici(NavScroller):
       self._model_controls_speed_toggle,
       self._set_speed_assist_toggle,
       always_show_set_speed_toggle,
+      jetlink_badge_toggle,
       always_on_dm_toggle,
       ldw_toggle,
       green_light_chime,
@@ -64,6 +68,7 @@ class DrivingLayoutMici(NavScroller):
       ("SetSpeedAssist", self._set_speed_assist_toggle),
       ("IsLdwEnabled", ldw_toggle),
       ("AlwaysShowSetSpeed", always_show_set_speed_toggle),
+      ("ShowJetlinkBadge", jetlink_badge_toggle),
       ("AlwaysOnDM", always_on_dm_toggle),
       ("GreenLightAlert", green_light_chime),
       ("OpenpilotEnabledToggle", enable_openpilot),

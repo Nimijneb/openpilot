@@ -69,7 +69,8 @@ class HudRendererSP(HudRenderer):
 
   def _jetlink_alpha(self) -> float:
     # an alert's background covers the whole camera, so the badge goes under it like the other top-level icons
-    alpha = self._jetlink_alpha_filter.update(ui_state.jetlink is not None and self._can_draw_top_icons)
+    alpha = self._jetlink_alpha_filter.update(ui_state.jetlink is not None and ui_state.show_jetlink_badge and
+                                              self._can_draw_top_icons)
     if ui_state.blindspot:
       # the left blind spot icon reaches down into this corner
       alpha *= 1 - self.blind_spot_indicators._blind_spot_left_alpha_filter.x

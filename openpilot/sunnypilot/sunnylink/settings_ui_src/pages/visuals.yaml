@@ -72,6 +72,10 @@ sections:
     - type: capability
       field: device_type
       equals: mici
+  - key: ShowJetlinkBadge
+    widget: toggle
+    title: Show Jetlink Badge
+    description: Show the Jetlink "J" on the driving screen while Jetlink is set up. Its color shows the link's state.
 - id: developer_ui
   title: Developer UI Info
   description: Speedometer and debug display options

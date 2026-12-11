@@ -87,6 +87,11 @@ class VisualsLayout(Widget):
         tr("When enabled, visual turn indicators are drawn on the HUD."),
         None,
       ),
+      "ShowJetlinkBadge": (
+        lambda: tr("Show Jetlink Badge"),
+        tr("Show the Jetlink \"J\" on the driving screen while Jetlink is set up. Its color shows the link's state."),
+        None,
+      ),
       "RocketFuel": (
         lambda: tr("Real-time Acceleration Bar"),
         tr("Show an indicator on the left side of the screen to display real-time vehicle acceleration and deceleration. " +
