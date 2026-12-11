@@ -10,6 +10,11 @@ LAT_ACCEL_FADE, MAX_LAT_ACCEL = 0.5, 1.0  # m/s^2, the cap shrinks to 0 through 
 MODEL_SLOWING, MODEL_BRAKING = -0.1, -0.5  # m/s^2, the cap shrinks from full at a -0.1 model slow-down to 0 at -0.5, braking drops it at once
 RAMP_UP, RAMP_DOWN = 0.5, 1.5  # m/s^3
 GRACE, GRACE_MARGIN, GRACE_JERK = 3., 0.5, 1.2  # s, m/s^2 of extra model braking it rides through, m/s^3, see below
+# m/s the model's plan drops below the truck's speed within its horizon: a red light, a stop sign or traffic ahead. The cap
+# shrinks from full at 1.5 to 0 at 3 (about 3 to 7 mph), and past 3 the boost and any grace end at once, so the model's own
+# early, gentle slow-down for a light is kept instead of being cancelled until it has to brake hard.
+PLAN_SLOWDOWN = (1.5, 3.0)
+PLAN_SLOWDOWN_TAU = 0.5  # s the remembered slowdown takes to fade, so a one-frame blip in the plan can't pulse the boost
 
 
 class SetSpeedAssist:
@@ -17,6 +22,7 @@ class SetSpeedAssist:
   def __init__(self):
     self.params, self.enabled, self.frame, self.boost = Params(), False, 0, 0.
     self.engaged, self.lead, self.grace, self.floor, self.ramp, self.v_min = False, False, 0., 0., 0., MIN_SPEED
+    self.plan_slowdown = 0.
 
   def update(self, sm, a_e2e: float, a_cruise: float) -> float:
     if self.frame % int(1. / DT_MDL) == 0:
@@ -29,6 +35,12 @@ class SetSpeedAssist:
     ok = self.enabled and engaged and not action.shouldStop and lat_accel < MAX_LAT_ACCEL
     allowed = ok and v > MIN_SPEED
 
+    # How far the model plans to slow below the truck's speed: kept at its peak and let go slowly
+    plan_v = list(getattr(getattr(sm['modelV2'], 'velocity', None), 'x', None) or [])
+    slowdown = max(v - min(plan_v), 0.) if plan_v else 0.
+    self.plan_slowdown = max(slowdown, self.plan_slowdown * (1. - DT_MDL / PLAN_SLOWDOWN_TAU))
+    slowing_ahead = self.plan_slowdown >= PLAN_SLOWDOWN[1]
+
     # Grace: the model carries a slowdown in progress at an engage, or when a lead we braked for leaves, forward and deepens it
     # at first. For a few seconds a ramp from the truck's accel up to the cruise ramp leads instead, while the model brakes no
     # harder than the truck was then plus a margin; harder braking or a stop hands back at once.
@@ -36,18 +48,20 @@ class SetSpeedAssist:
     if (engaged and not self.engaged) or lead_left:
       ramp = max(a_ego, a_e2e + self.boost) if lead_left else a_ego  # a lead leaving mid-boost never steps the accel down
       self.grace, self.floor, self.ramp, self.v_min = GRACE, min(a_e2e, a_ego) - GRACE_MARGIN, ramp, LEAD_MIN_SPEED if lead_left else MIN_SPEED
-    self.engaged, self.lead, self.grace = engaged, lead, self.grace - DT_MDL if ok and v > self.v_min and a_e2e >= self.floor else 0.
+    self.engaged, self.lead = engaged, lead
+    self.grace = self.grace - DT_MDL if ok and v > self.v_min and a_e2e >= self.floor and not slowing_ahead else 0.
     if self.grace > 0 and a_e2e < MODEL_SLOWING:  # carried as a boost, so it hands back to the model smoothly once the braking fades out
       self.ramp = min(self.ramp + GRACE_JERK * DT_MDL, a_cruise)
       self.boost = max(self.ramp - a_e2e, 0.)
       return a_e2e + self.boost
 
-    if a_e2e < MODEL_BRAKING or action.shouldStop:
+    if a_e2e < MODEL_BRAKING or action.shouldStop or slowing_ahead:
       self.boost = 0.
     else:
       # Proportional, not cutoffs: the model slows a little as the boost speeds it past what it wants, and hard gates there and in turns pulsed
       cap = MAX_BOOST[sm['selfdriveState'].personality.raw] * float(np.interp(a_e2e, [MODEL_BRAKING, MODEL_SLOWING], [0., 1.]) *
-                                                                    np.interp(lat_accel, [LAT_ACCEL_FADE, MAX_LAT_ACCEL], [1., 0.]))
+                                                                    np.interp(lat_accel, [LAT_ACCEL_FADE, MAX_LAT_ACCEL], [1., 0.]) *
+                                                                    np.interp(self.plan_slowdown, PLAN_SLOWDOWN, [1., 0.]))
       target = float(np.clip(a_cruise - a_e2e, 0., cap)) if allowed else 0.
       self.boost = float(np.clip(target, self.boost - RAMP_DOWN * DT_MDL, self.boost + RAMP_UP * DT_MDL))
     return a_e2e + self.boost

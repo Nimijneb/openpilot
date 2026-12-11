@@ -5,13 +5,17 @@ import pytest
 from openpilot.common.constants import CV
 from openpilot.common.params import Params
 from openpilot.common.realtime import DT_MDL
-from openpilot.sunnypilot.selfdrive.controls.lib.set_speed_assist import GRACE, GRACE_JERK, MAX_BOOST, RAMP_DOWN, RAMP_UP, SetSpeedAssist
+from openpilot.sunnypilot.selfdrive.controls.lib.set_speed_assist import GRACE, GRACE_JERK, MAX_BOOST, PLAN_SLOWDOWN, RAMP_DOWN, RAMP_UP, \
+  SetSpeedAssist
 
 
-def run(ssa, frames, a_e2e=0.1, a_cruise=1.2, v_mph=40., should_stop=False, curvature=0., enabled=True, personality=0, a_ego=0., lead=False):
-  sm = {'carState': SimpleNamespace(vEgo=v_mph * CV.MPH_TO_MS, aEgo=a_ego),
+def run(ssa, frames, a_e2e=0.1, a_cruise=1.2, v_mph=40., should_stop=False, curvature=0., enabled=True, personality=0, a_ego=0., lead=False,
+        plan_drop_mph=0.):
+  v = v_mph * CV.MPH_TO_MS
+  plan = [v - plan_drop_mph * CV.MPH_TO_MS * i / 32 for i in range(33)]  # the model's planned speed over its horizon
+  sm = {'carState': SimpleNamespace(vEgo=v, aEgo=a_ego),
         'selfdriveState': SimpleNamespace(enabled=enabled, personality=SimpleNamespace(raw=personality)),
-        'modelV2': SimpleNamespace(action=SimpleNamespace(shouldStop=should_stop, desiredCurvature=curvature)),
+        'modelV2': SimpleNamespace(action=SimpleNamespace(shouldStop=should_stop, desiredCurvature=curvature), velocity=SimpleNamespace(x=plan)),
         'radarState': SimpleNamespace(leadOne=SimpleNamespace(present=lead))}
   return [ssa.update(sm, a_e2e, a_cruise) for _ in range(frames)][-1]
 
@@ -119,3 +123,40 @@ def test_grace_when_a_lead_we_braked_for_leaves(a_ego, v_mph, grace):
   start = max(a_ego, -0.6 + ssa.boost)  # the truck's accel, or the model plus any boost we already had if higher
   out = run(ssa, 20, a_e2e=-0.6, a_cruise=2.0, a_ego=a_ego, v_mph=v_mph)  # the cruise ramp is far up: ramps from there instead
   assert out == (pytest.approx(start + 20 * GRACE_JERK * DT_MDL) if grace else -0.6)  # below LEAD_MIN_SPEED or not braking: no grace
+
+
+RED_LIGHT = 40.  # mph the plan drops: the model plans a stop for a light ahead
+
+
+def test_a_red_light_ahead_keeps_the_models_gentle_slow_down():
+  # at the set speed (cruise ramp 0) the model starts easing off for a light. Before, the boost cancelled -0.3 to 0
+  Params().put_bool("SetSpeedAssist", True)
+  ssa = SetSpeedAssist()
+  run(ssa, 100, a_e2e=0.0, a_cruise=0.0)
+  assert run(ssa, 100, a_e2e=-0.3, a_cruise=0.0) == pytest.approx(0.0)  # no stop in the plan: still held at the set speed
+  assert run(ssa, 1, a_e2e=-0.3, a_cruise=0.0, plan_drop_mph=RED_LIGHT) == pytest.approx(-0.3)  # a stop in the plan: at once
+
+
+@pytest.mark.parametrize("drop, share", [(0., 1.), (PLAN_SLOWDOWN[0], 1.), (sum(PLAN_SLOWDOWN) / 2, 0.5), (PLAN_SLOWDOWN[1] - 0.01, 0.)])
+def test_a_planned_slow_down_shrinks_the_cap(drop, share):
+  Params().put_bool("SetSpeedAssist", True)
+  ssa = SetSpeedAssist()
+  out = run(ssa, 200, a_cruise=2.0, plan_drop_mph=drop * CV.MS_TO_MPH)
+  assert out == pytest.approx(0.1 + MAX_BOOST[0] * share, abs=0.01)
+
+
+def test_a_light_ahead_ends_the_grace_after_a_lead_leaves():
+  ssa = engaged_ssa()
+  run(ssa, int(GRACE / DT_MDL) + 10, a_e2e=-0.9, a_cruise=2.0, a_ego=-1.0, v_mph=25., lead=True)
+  assert run(ssa, 5, a_e2e=-0.6, a_cruise=2.0, a_ego=-1.0, v_mph=25.) > -0.6  # the lead leaves: grace rides through
+  assert run(ssa, 1, a_e2e=-0.6, a_cruise=2.0, a_ego=-1.0, v_mph=25., plan_drop_mph=25.) == pytest.approx(-0.6)  # a stop ahead: model
+
+
+def test_a_one_frame_blip_in_the_plan_does_not_pulse_the_boost():
+  Params().put_bool("SetSpeedAssist", True)
+  ssa = SetSpeedAssist()
+  run(ssa, 200, a_cruise=2.0)
+  run(ssa, 1, a_cruise=2.0, plan_drop_mph=RED_LIGHT)
+  outs = [run(ssa, 1, a_cruise=2.0) for _ in range(40)]
+  assert all(b >= a - 1e-9 for a, b in zip(outs, outs[1:], strict=False))  # comes back in one smooth climb
+  assert outs[0] < 0.1 + 0.05 and outs[-1] > outs[0]
