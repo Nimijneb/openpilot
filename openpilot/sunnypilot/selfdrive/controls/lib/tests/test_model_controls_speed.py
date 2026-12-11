@@ -125,7 +125,8 @@ def _publication_fields(planner):
                                      speed_limit_valid=False, speed_limit_last_valid=False, speed_limit_offset=0,
                                      distance=0, source=default.speedLimit.resolver.source)
   planner.sla = SimpleNamespace(state=default.speedLimit.assist.state, is_enabled=False, is_active=False,
-                                output_v_target=30, output_a_target=0)
+                                output_v_target=30, output_a_target=0, pending_limit=0, pending_time_left=0, held_limit=0,
+                                speed_limit_denied=False)
   planner.e2e_alerts_helper = SimpleNamespace(green_light_alert=False, lead_depart_alert=False)
 
 

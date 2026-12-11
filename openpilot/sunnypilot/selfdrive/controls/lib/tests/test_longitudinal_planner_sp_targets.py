@@ -72,6 +72,9 @@ def _targets(v_ego, a_ego, v_cruise, vision=None, scc_map=None, curve=None, gove
   """Run update_targets() with the sub-controllers faked. Returns (source, v_target, a_target)."""
   planner = object.__new__(LongitudinalPlannerSP)
   planner.events_sp = SimpleNamespace(clear=lambda: None)
+  # not a Rivian, so the stock-harness Rivian rule that drops the stalk set speed stays out of these cases
+  planner.CP = SimpleNamespace(brand='mock', openpilotLongitudinalControl=True)
+  planner.CP_SP = SimpleNamespace(flags=0)
   planner.resolver = FakeResolver()
   planner.sla = FakeSource()
   planner.scc = FakeSCC(vision or FakeSource(), scc_map or FakeSource(),
