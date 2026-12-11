@@ -16,6 +16,7 @@ from openpilot.cereal import log, custom
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.controls.lib.accel_boost import AccelBoost
+from openpilot.sunnypilot.selfdrive.controls.lib.set_speed_assist import SetSpeedAssist
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
 from openpilot.selfdrive.controls.lib.longitudinal_planner import (LongitudinalPlanner, T_IDXS_MPC, get_max_accel, limit_accel_in_turns,
                                                                    A_CRUISE_MIN, A_CRUISE_MIN_SPEED_CAP, MODEL_SWITCH_JERK,
@@ -83,6 +84,7 @@ def _planner(monkeypatch, raw, cruise, lead):
   planner.CP = structs.CarParams(openpilotLongitudinalControl=True, longitudinalActuatorDelay=0.35)
   planner.mpc = DeterministicMPC(lead)
   planner.accel_boost = AccelBoost()
+  planner.set_speed_assist = SetSpeedAssist()  # off unless its toggle is on
   planner.curve_speed = CurveSpeed(DT_MDL)
   planner.params = SettingParams()
   planner.model_controls_speed = True

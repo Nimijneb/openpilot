@@ -84,6 +84,12 @@ class CruiseLayout(Widget):
       description=lambda: tr('Off (default): the driving model can slow the car below the set speed, as in Experimental Mode. On: cruise holds the set speed and slows only for a lead car, like the old Chill mode. With it on the car will not slow for stop lights, stop signs or curves; turn on Curve Speed Control for curves. Can only be changed here while parked. While driving above {speed}, tap the MAX box to switch it; the set speed shows light blue while it is on.').format(speed="30 km/h" if ui_state.is_metric else "20 mph"),  # noqa: E501
       param="LegacySpeedControl")
 
+    self.set_speed_assist_toggle = toggle_item_sp(
+      title=tr("Set Speed Assist"),
+      description=tr("Lets the car speed up toward the set speed when only the driving model holds it back. " +
+                     "Never past the set speed or a lead car. Works above 5 mph."),
+      param="SetSpeedAssist")
+
     self.custom_acc_toggle = toggle_item_sp(
       title=tr("Custom ACC Speed Increments"),
       description="",
@@ -194,6 +200,7 @@ class CruiseLayout(Widget):
       self.scc_m_toggle,
       self.curve_speed_toggle,
       self.model_controls_speed_toggle,
+      self.set_speed_assist_toggle,
       self.custom_acc_toggle,
       self.custom_acc_short_increment,
       self.custom_acc_long_increment,
@@ -263,6 +270,7 @@ class CruiseLayout(Widget):
         # longitudinal active -- gate it like the mici UI, which hides it on has_longitudinal_control,
         # instead of leaving it always-on here.
         self.curve_speed_toggle.action_item.set_enabled(has_long)
+        self.set_speed_assist_toggle.action_item.set_enabled(has_long)
         self.following_time_offset.action_item.set_enabled(has_long and ui_state.is_offroad())
         self.model_controls_speed_toggle.action_item.set_enabled(has_long and ui_state.is_offroad())
         self.stop_distance_option.action_item.set_enabled(has_long and ui_state.is_offroad())
@@ -277,6 +285,7 @@ class CruiseLayout(Widget):
         self.scc_v_toggle.action_item.set_enabled(False)
         self.scc_m_toggle.action_item.set_enabled(False)
         self.curve_speed_toggle.action_item.set_enabled(False)
+        self.set_speed_assist_toggle.action_item.set_enabled(False)
         self.following_time_offset.action_item.set_enabled(False)
         self.model_controls_speed_toggle.action_item.set_enabled(False)
         self.stop_distance_option.action_item.set_enabled(False)
@@ -301,6 +310,7 @@ class CruiseLayout(Widget):
       self.rivian_resume_toggle.action_item.set_enabled(False)
       self.following_time_offset.action_item.set_enabled(False)
       self.model_controls_speed_toggle.action_item.set_enabled(False)
+      self.set_speed_assist_toggle.action_item.set_enabled(False)
       self.stop_distance_option.action_item.set_enabled(False)
       self.stop_distance_personality.action_item.set_enabled(False)
       self.lead_sensitivity_toggle.action_item.set_enabled(False)

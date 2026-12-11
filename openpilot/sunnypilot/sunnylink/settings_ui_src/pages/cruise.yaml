@@ -44,6 +44,12 @@ sections:
     enablement:
     - $ref: '#/macros/offroad'
     - $ref: '#/macros/longitudinal'
+  - key: SetSpeedAssist
+    widget: toggle
+    title: Set Speed Assist
+    description: Lets the car speed up toward the set speed when only the driving model holds it back. Never past the set speed or a lead car. Works above 5 mph.
+    enablement:
+    - $ref: '#/macros/longitudinal'
   - key: SPStopDistance
     widget: option
     title: Minimum Stop Distance

@@ -19,6 +19,7 @@ from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
 from openpilot.common.swaglog import cloudlog
 
 from openpilot.sunnypilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlannerSP, LongitudinalPlanSource as TargetSource
+from openpilot.sunnypilot.selfdrive.controls.lib.set_speed_assist import SetSpeedAssist
 
 J_CRUISE_VALS = [1.6, 1.2, 0.8, 0.6]
 J_CRUISE_BP = [0., 10.0, 25., 40.]
@@ -72,6 +73,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     self.fcw = False
     self.dt = dt
     self.accel_boost = AccelBoost()
+    self.set_speed_assist = SetSpeedAssist()  # off unless the SetSpeedAssist toggle is on
     self.curve_speed = CurveSpeed(dt)
     # Model off ("Use Legacy (Chill) Speed Control" on): the model's acceleration request is left out of the planner,
     # as in the old Chill mode. A key that was never written (fresh params, simulations, replay) reads as off, so the
@@ -190,6 +192,9 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
 
     if self.model_controls_speed:
       output_a_target_e2e = self.accel_boost.update(sm, output_a_target_e2e, curve_offset)
+      # Set Speed Assist (from EVPilot): when only the model holds the car under the set speed, raise the model's request
+      # toward the cruise ramp. Lead MPC and cruise stay in the min() below, so never past a lead or the set speed.
+      output_a_target_e2e = self.set_speed_assist.update(sm, output_a_target_e2e, self.a_cruise)
       if self.model_switch_blending:
         # just switched on: bring the model's braking in gradually. Only the model's request is held back;
         # braking for a lead car is never delayed.
@@ -232,6 +237,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     longitudinalPlan.aTarget = float(self.output_a_target)
     longitudinalPlan.shouldStop = bool(self.output_should_stop)
     longitudinalPlan.allowBrake = True
+    longitudinalPlan.accelBoost = float(self.set_speed_assist.boost) if self.model_controls_speed else 0.0
 
     pm.send('longitudinalPlan', plan_send)
 
