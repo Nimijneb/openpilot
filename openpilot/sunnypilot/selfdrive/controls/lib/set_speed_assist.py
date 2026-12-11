@@ -15,6 +15,9 @@ GRACE, GRACE_MARGIN, GRACE_JERK = 3., 0.5, 1.2  # s, m/s^2 of extra model brakin
 # early, gentle slow-down for a light is kept instead of being cancelled until it has to brake hard.
 PLAN_SLOWDOWN = (1.5, 3.0)
 PLAN_SLOWDOWN_TAU = 0.5  # s the remembered slowdown takes to fade, so a one-frame blip in the plan can't pulse the boost
+# A lead only counts as gone once it has stayed gone this long: detection flickers (most under 0.45 s in the 12-11 drive) start
+# no grace. Nor does a lead we were closing on faster than LEAD_CLOSING, since that one was most likely lost, not gone.
+LEAD_GONE, LEAD_CLOSING = 0.5, -1.0  # s, m/s
 
 
 class SetSpeedAssist:
@@ -23,8 +26,9 @@ class SetSpeedAssist:
     self.params, self.enabled, self.frame, self.boost = Params(), False, 0, 0.
     self.engaged, self.lead, self.grace, self.floor, self.ramp, self.v_min = False, False, 0., 0., 0., MIN_SPEED
     self.plan_slowdown = 0.
+    self.lead_gone, self.lead_v_rel, self.lead_left_braking, self.grace_lead = 0., 0., False, False
 
-  def update(self, sm, a_e2e: float, a_cruise: float) -> float:
+  def update(self, sm, a_e2e: float, a_cruise: float, limit_dropping: bool = False) -> float:
     if self.frame % int(1. / DT_MDL) == 0:
       self.enabled = self.params.get_bool("SetSpeedAssist")
     self.frame += 1
@@ -39,27 +43,37 @@ class SetSpeedAssist:
     plan_v = list(getattr(getattr(sm['modelV2'], 'velocity', None), 'x', None) or [])
     slowdown = max(v - min(plan_v), 0.) if plan_v else 0.
     self.plan_slowdown = max(slowdown, self.plan_slowdown * (1. - DT_MDL / PLAN_SLOWDOWN_TAU))
-    slowing_ahead = self.plan_slowdown >= PLAN_SLOWDOWN[1]
+    slowing_ahead = self.plan_slowdown >= PLAN_SLOWDOWN[1] or limit_dropping  # a lower speed limit coming: don't push toward the old one
+    cap_max = MAX_BOOST[sm['selfdriveState'].personality.raw]
 
     # Grace: the model carries a slowdown in progress at an engage, or when a lead we braked for leaves, forward and deepens it
     # at first. For a few seconds a ramp from the truck's accel up to the cruise ramp leads instead, while the model brakes no
     # harder than the truck was then plus a margin; harder braking or a stop hands back at once.
-    lead_left = self.lead and not lead and a_ego < MODEL_SLOWING
+    lead_one = sm['radarState'].leadOne
+    if lead:
+      self.lead_gone, self.lead_v_rel = 0., getattr(lead_one, 'vRel', 0.)
+    elif self.lead:
+      self.lead_gone, self.lead_left_braking = DT_MDL, a_ego < MODEL_SLOWING  # just left: start timing the gap
+    elif self.lead_gone > 0.:
+      self.lead_gone += DT_MDL
+    gone_long_enough = self.lead_gone >= LEAD_GONE - 1e-6 > self.lead_gone - DT_MDL  # true on the one frame it passes LEAD_GONE
+    lead_left = not lead and self.lead_left_braking and self.lead_v_rel >= LEAD_CLOSING and gone_long_enough
     if (engaged and not self.engaged) or lead_left:
       ramp = max(a_ego, a_e2e + self.boost) if lead_left else a_ego  # a lead leaving mid-boost never steps the accel down
       self.grace, self.floor, self.ramp, self.v_min = GRACE, min(a_e2e, a_ego) - GRACE_MARGIN, ramp, LEAD_MIN_SPEED if lead_left else MIN_SPEED
+      self.grace_lead = lead_left  # a grace for a lead that left ends if it comes back
     self.engaged, self.lead = engaged, lead
-    self.grace = self.grace - DT_MDL if ok and v > self.v_min and a_e2e >= self.floor and not slowing_ahead else 0.
+    self.grace = self.grace - DT_MDL if ok and v > self.v_min and a_e2e >= self.floor and not slowing_ahead and not (lead and self.grace_lead) else 0.
     if self.grace > 0 and a_e2e < MODEL_SLOWING:  # carried as a boost, so it hands back to the model smoothly once the braking fades out
       self.ramp = min(self.ramp + GRACE_JERK * DT_MDL, a_cruise)
-      self.boost = max(self.ramp - a_e2e, 0.)
+      self.boost = float(np.clip(self.ramp - a_e2e, 0., cap_max))  # never more than the personality's usual boost
       return a_e2e + self.boost
 
     if a_e2e < MODEL_BRAKING or action.shouldStop or slowing_ahead:
       self.boost = 0.
     else:
       # Proportional, not cutoffs: the model slows a little as the boost speeds it past what it wants, and hard gates there and in turns pulsed
-      cap = MAX_BOOST[sm['selfdriveState'].personality.raw] * float(np.interp(a_e2e, [MODEL_BRAKING, MODEL_SLOWING], [0., 1.]) *
+      cap = cap_max * float(np.interp(a_e2e, [MODEL_BRAKING, MODEL_SLOWING], [0., 1.]) *
                                                                     np.interp(lat_accel, [LAT_ACCEL_FADE, MAX_LAT_ACCEL], [1., 0.]) *
                                                                     np.interp(self.plan_slowdown, PLAN_SLOWDOWN, [1., 0.]))
       target = float(np.clip(a_cruise - a_e2e, 0., cap)) if allowed else 0.

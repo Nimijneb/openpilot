@@ -85,6 +85,7 @@ def _planner(monkeypatch, raw, cruise, lead):
   planner.mpc = DeterministicMPC(lead)
   planner.accel_boost = AccelBoost()
   planner.set_speed_assist = SetSpeedAssist()  # off unless its toggle is on
+  planner.sla = SimpleNamespace(speed_limit_pending=False)  # no lower speed limit waiting
   planner.curve_speed = CurveSpeed(DT_MDL)
   planner.params = SettingParams()
   planner.model_controls_speed = True
@@ -367,6 +368,16 @@ def test_on_is_unchanged_for_curve_and_speed_controllers(monkeypatch):
   _speed_cap(monkeypatch, planner, TargetSource.sccMap, V_EGO - 5.0)
   _run(planner, sm, 60)
   assert planner.a_cruise == pytest.approx(A_CRUISE_MIN)
+
+
+@pytest.mark.parametrize('over, floor', [(5.0, A_CRUISE_MIN_SPEED_CAP), (2.0, (A_CRUISE_MIN + A_CRUISE_MIN_SPEED_CAP) / 2), (1.0, A_CRUISE_MIN)])
+def test_on_slows_firmer_to_a_lower_speed_limit(monkeypatch, over, floor):
+  # the model can't see a speed limit sign, so with the model in, a lower posted limit still gets the firmer cruise ease-off
+  planner, sm = _setup(monkeypatch, True, raw=3.0, cruise=0.0, lead=3.0)
+  _speed_cap(monkeypatch, planner, TargetSource.speedLimitAssist, V_EGO - over)
+  accels = [a for a, _ in _run(planner, sm, 60)]
+  assert planner.a_cruise == pytest.approx(floor)
+  assert all(b - a >= -0.8 * DT_MDL - 1e-9 for a, b in zip(accels, accels[1:], strict=False))  # still jerk-limited
 
 
 def test_back_to_the_gentle_limit_is_eased(monkeypatch):

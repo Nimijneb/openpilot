@@ -37,6 +37,8 @@ _A_TOTAL_MAX_BP = [20., 40.]
 # Assist can slow the car, and they plan for more than A_CRUISE_MIN (map 1.2, vision 1.0, curve 1.8 m/s^2). While one
 # of them sets the target, allow the pre-#39060 limit. A lower set speed on the stalk keeps the gentle A_CRUISE_MIN.
 A_CRUISE_MIN_SPEED_CAP = -1.2
+CRUISE_APPROACH_LAG = 0.3  # s, see get_cruise_accel
+SPEED_CAP_OVERSPEED = [1.0, 3.0]  # m/s over a speed cap where the model-mode cruise ease-off firms from A_CRUISE_MIN to the cap's
 
 # "Use Legacy (Chill) Speed Control" can be switched while driving (a tap on the MAX box). The planner picks it up within half
 # a second, never below MODEL_SWITCH_MIN_SPEED while openpilot is controlling the speed (switching off at a red light
@@ -59,8 +61,13 @@ def limit_accel_in_turns(v_ego, angle_steers, CP):
 
 def get_cruise_accel(v_cruise, v_ego, a_cruise_prev, a_target_prev, dt, max_accel=ACCEL_MAX, min_accel=A_CRUISE_MIN):
   target_accel = smooth_value(v_cruise - v_ego, a_cruise_prev, tau=1.0, dt=dt)
-  target_accel = np.clip(target_accel, min_accel, max_accel)
   j_cruise = np.interp(v_ego, J_CRUISE_BP, J_CRUISE_VALS)
+  # the smoothed target lags, and easing off is jerk limited, so it used to taper late and run 1 to 2.6 mph past the set speed.
+  # Speeding up, it now stays under the accel it can still ease off from at the jerk limit by the time it reaches the set speed,
+  # less the speed the car still gains while it catches up to a lower request (about CRUISE_APPROACH_LAG s at the current accel).
+  room = v_cruise - v_ego - CRUISE_APPROACH_LAG * max(a_cruise_prev, 0.)
+  target_accel = min(target_accel, math.sqrt(2. * j_cruise * max(room, 0.)))
+  target_accel = np.clip(target_accel, min_accel, max_accel)
   target_accel = float(np.clip(target_accel, min(a_cruise_prev, a_target_prev) - j_cruise * dt, a_cruise_prev + j_cruise * dt))
 
   return target_accel
@@ -181,6 +188,11 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     min_accel = A_CRUISE_MIN
     if self.model_controls_speed:
       max_accel = ACCEL_MAX
+      if self.source == TargetSource.speedLimitAssist:
+        # over a lower posted limit: the model can't see the sign, so it only eased off -0.1 to -0.6 and a 45 -> 25 drop ran 14.7 mph
+        # over. Slow to it firmer than the gentle cruise ease-off, up to the same -1.2 the legacy speed control uses, as the
+        # overspeed grows from 1 to 3 m/s. Curve and other caps keep upstream's limit, since the model sees curves itself.
+        min_accel = float(np.interp(v_ego - v_cruise, SPEED_CAP_OVERSPEED, [A_CRUISE_MIN, A_CRUISE_MIN_SPEED_CAP]))
     else:
       steer_angle_without_offset = sm['carState'].steeringAngleDeg - sm['vehicleParameters'].angleOffsetDeg
       max_accel = min(get_max_accel(v_ego), limit_accel_in_turns(v_ego, steer_angle_without_offset, self.CP))
@@ -198,7 +210,8 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
       output_a_target_e2e = self.accel_boost.update(sm, output_a_target_e2e, curve_offset)
       # Set Speed Assist (from EVPilot): when only the model holds the car under the set speed, raise the model's request
       # toward the cruise ramp. Lead MPC and cruise stay in the min() below, so never past a lead or the set speed.
-      output_a_target_e2e = self.set_speed_assist.update(sm, output_a_target_e2e, self.a_cruise)
+      output_a_target_e2e = self.set_speed_assist.update(sm, output_a_target_e2e, self.a_cruise,
+                                                         limit_dropping=self.sla.speed_limit_pending)
       if self.model_switch_blending:
         # just switched on: bring the model's braking in gradually. Only the model's request is held back;
         # braking for a lead car is never delayed.
