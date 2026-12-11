@@ -14,6 +14,11 @@ name: Build Prebuilt (ARM)
 # dev and dev-a are prebuilts like the other tiers. Ported from rawsignal/openpilot ci-arm,
 # where it builds main -> main-pre; the old self-hosted 3X (tici) runner is retired.
 #
+# Test gate (2026-12-11): the test job (release/ci/gate_tests.sh: planner, controls and Rivian unit tests, a startup
+# smoke test of card/radard/plannerd/selfdrived/controlsd for each Rivian harness setup, a Rivian drive replay) runs
+# beside the build, and publish needs both: if any test fails, nothing is published. Added after a dev build shipped
+# a plannerd that crashed on its first message.
+#
 # The build runs inside a container imported from the AGNOS system image pinned by the BUILT
 # branch (openpilot/common/hardware/comma/agnos.json) -- i.e. the exact rootfs the device runs.
 # glibc/Python/venv/clang parity is therefore by construction. No QEMU: the runner is arm64,
@@ -496,13 +501,62 @@ jobs:
         with:
           name: prebuilt
           path: prebuilt.tar.gz
+  test:
+    # Gate: the planner, controls and Rivian tests, a startup smoke test of the onroad processes and a replay of a
+    # Rivian drive (release/ci/gate_tests.sh). publish needs this job, so a failing test means nothing is published.
+    # Runs beside the build on a plain Ubuntu runner (PC build of only what the tests need), so it adds little time.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    concurrency:
+      group: test-arm-${{ github.event.inputs.source_branch || github.ref_name }}
+      cancel-in-progress: false
+    outputs:
+      source_sha: ${{ steps.meta.outputs.sha }}
+    steps:
+      - name: Checkout source branch (submodules, shallow)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+          ref: ${{ env.SOURCE_BRANCH }}
+
+      - name: Record source commit
+        id: meta
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Install uv
+        run: |
+          curl --retry 5 --retry-delay 5 --retry-all-errors -LsSf https://astral.sh/uv/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Python environment
+        run: uv sync --frozen --extra tools --python 3.12
+
+      - name: Build what the tests need
+        run: |
+          source .venv/bin/activate
+          export PYTHONPATH="${GITHUB_WORKSPACE}"
+          scons -j"$(nproc)" --minimal msgq_repo openpilot/common openpilot/cereal openpilot/selfdrive/controls
+
+      - name: Gate tests (publish runs only if these pass)
+        run: |
+          source .venv/bin/activate
+          release/ci/gate_tests.sh
+
   publish:
-    needs: [ build ]
+    needs: [ build, test ]
     runs-on: ubuntu-24.04
     concurrency:
       group: publish-arm-${{ github.event.inputs.source_branch || github.ref_name }}
       cancel-in-progress: true
     steps:
+      - name: Tests ran on the commit that was built
+        run: |
+          if [ "${{ needs.build.outputs.source_sha }}" != "${{ needs.test.outputs.source_sha }}" ]; then
+            echo "::error::build is ${{ needs.build.outputs.source_sha }} but the tests ran on ${{ needs.test.outputs.source_sha }} (the branch moved during the run): start the build again"
+            exit 1
+          fi
+
       - name: Download build artifact
         uses: actions/download-artifact@v4
         with:
