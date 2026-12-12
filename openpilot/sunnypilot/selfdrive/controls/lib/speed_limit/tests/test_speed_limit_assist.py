@@ -446,6 +446,39 @@ class TestSpeedLimitDenyRivian(OpenpilotTestCase):
     self._step(SPEED_LIMITS['city'], v_ego=SPEED_LIMITS['highway'])
     assert not self.sla.speed_limit_pending
 
+  def test_lower_limit_already_under_applies_at_once(self):
+    # 12-12 drive: "Speed limit 27 mph in 3 s, tap stalk down to keep 44 mph" while already under 27
+    v_under = SPEED_LIMITS['city'] - 2 * CV.MPH_TO_MS
+    self._drive_at(SPEED_LIMITS['highway'])
+    self._step(SPEED_LIMITS['highway'], frames=int(2 / DT_MDL), v_ego=v_under)
+    names = self._step_events(SPEED_LIMITS['city'], v_ego=v_under)
+    assert not self.sla.speed_limit_pending
+    assert EventNameSP.speedLimitDropPending not in names
+    assert self.sla.output_v_target == SPEED_LIMITS['city']
+
+    # speeding up after the change doesn't start a countdown late
+    self._step(SPEED_LIMITS['city'], frames=int(1 / DT_MDL), v_ego=SPEED_LIMITS['highway'])
+    assert not self.sla.speed_limit_pending
+    assert self.sla.output_v_target == SPEED_LIMITS['city']
+
+  def test_lower_limit_already_under_can_still_be_denied(self):
+    v_under = SPEED_LIMITS['city'] - 2 * CV.MPH_TO_MS
+    self._drive_at(SPEED_LIMITS['highway'])
+    self._step(SPEED_LIMITS['highway'], frames=int(2 / DT_MDL), v_ego=v_under)
+    self._step(SPEED_LIMITS['city'], frames=int(2 / DT_MDL), v_ego=v_under)
+    self._tap(ButtonType.decelCruise)
+    self._step(SPEED_LIMITS['city'], v_ego=v_under)
+    assert self.sla.speed_limit_denied
+    assert self.sla.output_v_target == SPEED_LIMITS['highway']
+
+  def test_lower_limit_just_over_still_waits_out_grace(self):
+    v_over = SPEED_LIMITS['city'] + 2 * CV.MPH_TO_MS
+    self._drive_at(SPEED_LIMITS['highway'])
+    self._step(SPEED_LIMITS['highway'], frames=int(2 / DT_MDL), v_ego=v_over)
+    names = self._step_events(SPEED_LIMITS['city'], v_ego=v_over)
+    assert self.sla.speed_limit_pending
+    assert EventNameSP.speedLimitDropPending in names
+
   def test_flicker_back_cancels_pending_drop(self):
     self._drive_at(SPEED_LIMITS['highway'])
     self._step(SPEED_LIMITS['city'], frames=int(2 / DT_MDL), v_ego=SPEED_LIMITS['highway'])
