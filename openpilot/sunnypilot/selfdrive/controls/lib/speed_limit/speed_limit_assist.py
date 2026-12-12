@@ -55,7 +55,7 @@ DENY_WINDOW = 10.  # secs.
 # (e.g. a frontage-road sign) can be denied before the truck starts slowing. Higher limits apply at once. A lower map limit
 # seen coming (the resolver hands it on with a distance) doesn't wait: waiting would only make the truck reach it late, and
 # the approach starts gently, so a stalk-down tap within DENY_WINDOW still keeps the previous limit.
-DROP_GRACE_PERIOD = 5.  # secs.
+DROP_GRACE_PERIOD = 2.5  # secs. Was 5: the truck stayed over a lower limit too long (12-11 drive).
 DENY_BUTTONS = (ButtonType.decelCruise,)
 # Fork (stock-harness Rivian): outside DENY_WINDOW, a stalk-down tap while driving above or below the applied limit keeps
 # the current speed until a new limit is posted. Above: the driver throttled up because the camera missed a higher sign.

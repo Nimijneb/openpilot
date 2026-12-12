@@ -456,8 +456,8 @@ class TestSpeedLimitDenyRivian(OpenpilotTestCase):
 
   def test_second_drop_restarts_grace_from_driven_limit(self):
     self._drive_at(SPEED_LIMITS['highway'])
-    self._step(SPEED_LIMITS['city'], frames=int(3 / DT_MDL), v_ego=SPEED_LIMITS['highway'])
-    self._step(SPEED_LIMITS['residential'], frames=int(3 / DT_MDL), v_ego=SPEED_LIMITS['highway'])
+    self._step(SPEED_LIMITS['city'], frames=int(0.6 * DROP_GRACE_PERIOD / DT_MDL), v_ego=SPEED_LIMITS['highway'])
+    self._step(SPEED_LIMITS['residential'], frames=int(0.6 * DROP_GRACE_PERIOD / DT_MDL), v_ego=SPEED_LIMITS['highway'])
     assert self.sla.speed_limit_pending
     assert self.sla.output_v_target == SPEED_LIMITS['highway']
 
