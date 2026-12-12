@@ -223,6 +223,10 @@ STEP = MODEL_SWITCH_JERK * DT_MDL
 def _run(planner, sm, frames):
   out = []
   for _ in range(frames):
+    # the car here holds its speed while the plan brakes or speeds up, so it is never where the plan predicted. The planner
+    # now ramps the cruise accel from its predicted speed (v_desired_filter, upstream #39589), which would drift away from
+    # the car's and shrink the speed error these tests set. A car that tracks the plan keeps the two together, so pin it.
+    planner.v_desired_filter.x = sm['carState'].vEgo
     planner.update(sm)
     out.append((float(planner.output_a_target), planner.mpc.source))
   return out

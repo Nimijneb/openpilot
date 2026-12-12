@@ -16,6 +16,7 @@ import raylib_nb as rl
 from openpilot.cereal import messaging
 from openpilot.common.constants import CV
 from openpilot.common.filter_simple import FirstOrderFilter
+from openpilot.selfdrive.ui.mici.onroad import hud_renderer as base_hud_mod
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad import hud_renderer as hud_mod
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_renderer import HudRendererSP
 from openpilot.selfdrive.ui.sunnypilot.onroad.model_speed_button import MODEL_OFF_COLOR, ModelSpeedButton
@@ -84,6 +85,9 @@ def _hud(model_on=True, showing_for=None, clock_now=100.0):
   hud._hud_tap_consumed = False
   hud.set_speed_tint = None if model_on else MODEL_OFF_COLOR
   hud._set_speed_alpha_filter = FirstOrderFilter(0.0, 0.1, 0.05)
+  hud._personality = ''  # upstream's driving personality popup shares the MAX box corner: not showing
+  hud._show_personality = False
+  hud._personality_alpha_filter = FirstOrderFilter(0.0, 0.1, 0.05)
   hud._status = SimpleNamespace(weight=lambda status: 0.0)  # engaged: nothing faded for disengagement
   if showing_for is None:
     hud._set_speed_alpha = 0.0
@@ -234,7 +238,11 @@ def test_max_box_draws_in_the_right_colour(clock, drive, monkeypatch, model_on):
   monkeypatch.setattr(ui_state, "is_metric", False)
   hud = _hud(model_on=model_on, showing_for=1.0)
   hud.set_speed = 64.0
-  hud._font_display = hud._font_semi_bold = None
+  # upstream's text shadow renders on the CPU from the font's texture: no font or screen here, so draw an empty shadow
+  monkeypatch.setattr(base_hud_mod, "_text_shadow", lambda *a: np.zeros((1, 1), dtype=np.uint8))
+  monkeypatch.setattr(base_hud_mod, "_text_shadows", {})
+  monkeypatch.setattr(hud_mod.rl, "cpu", SimpleNamespace(target_raylib=lambda: None, blit=lambda *a: None), raising=False)
+  hud._font_display = hud._font_semi_bold = SimpleNamespace(texture=SimpleNamespace(id=0))
   hud._draw_set_speed(rl.Rectangle(0, 0, 536, 240))
 
   number = (MODEL_OFF_COLOR.r, MODEL_OFF_COLOR.g, MODEL_OFF_COLOR.b) if not model_on else (255, 255, 255)
