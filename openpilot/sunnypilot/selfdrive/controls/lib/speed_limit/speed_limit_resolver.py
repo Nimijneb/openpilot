@@ -182,9 +182,10 @@ class SpeedLimitResolver:
     self.limit_solutions[SpeedLimitSource.map] = speed_limit
     self.distance_solutions[SpeedLimitSource.map] = 0.
 
-    # A lower limit ahead: hand it on, with the distance to where it starts, once slowing at LIMIT_ADAPT_ACC (allowing
-    # LIMIT_APPROACH_LAG for GPS, map and the car's response) is about to need the car under its current speed. Speed Limit
-    # Assist then follows that curve down so the car reaches the new limit (plus offset) where it begins, not after it.
+    # A lower limit ahead: hand it on, with the distance to where it starts, once slowing at LIMIT_APPROACH_DECEL (allowing
+    # LIMIT_APPROACH_LAG for GPS, map and the car's response, and LIMIT_APPROACH_MARGIN for map error) is about to need the
+    # car under its current speed. Speed Limit Assist then follows that curve down so the car reaches the new limit (plus
+    # offset) where it begins, not after it.
     # Once handed on it stays handed on until the limit ahead changes or the car reaches it, so a lead that slows the car
     # faster than the curve doesn't flick it back and forth. A higher limit ahead is left alone: speeding up still waits
     # until the car is past the sign.

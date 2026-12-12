@@ -21,7 +21,8 @@ from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.car.cruise import V_CRUISE_UNSET
 from openpilot.sunnypilot import PARAMS_UPDATE_PERIOD
 from openpilot.sunnypilot.selfdrive.car import interfaces as sunnypilot_interfaces
-from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit import PCM_LONG_REQUIRED_MAX_SET_SPEED, LIMIT_APPROACH_LAG, approach_speed
+from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit import PCM_LONG_REQUIRED_MAX_SET_SPEED, LIMIT_APPROACH_LAG, \
+  LIMIT_APPROACH_DECEL, LIMIT_APPROACH_MARGIN, approach_speed
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.common import Mode
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_assist import SpeedLimitAssist, \
   PRE_ACTIVE_GUARD_PERIOD, ACTIVE_STATES, CRUISE_BUTTON_CONFIRM_HOLD, DENY_WINDOW, DROP_GRACE_PERIOD
@@ -693,7 +694,7 @@ class TestSpeedLimitDenyRivian(OpenpilotTestCase):
   def test_lower_limit_ahead_skips_grace_and_follows_the_curve(self):
     v_hwy, v_city = SPEED_LIMITS['highway'], SPEED_LIMITS['city']
     self._drive_at(v_hwy)
-    distance = (v_hwy ** 2 - v_city ** 2) / 2. + v_hwy * LIMIT_APPROACH_LAG
+    distance = (v_hwy ** 2 - v_city ** 2) / (2. * LIMIT_APPROACH_DECEL) + v_hwy * LIMIT_APPROACH_LAG + LIMIT_APPROACH_MARGIN
     self._step_ahead(v_city, distance, v_ego=v_hwy)
     assert not self.sla.speed_limit_pending
     assert self.sla.approaching
@@ -703,7 +704,7 @@ class TestSpeedLimitDenyRivian(OpenpilotTestCase):
     assert v_city < self.sla.output_v_target < v_hwy
     assert self.sla.output_v_target == approach_speed(v_city, distance / 2., v_hwy)
 
-    self._step_ahead(v_city, v_city * LIMIT_APPROACH_LAG, v_ego=v_city)
+    self._step_ahead(v_city, v_city * LIMIT_APPROACH_LAG + LIMIT_APPROACH_MARGIN, v_ego=v_city)
     assert self.sla.output_v_target == v_city
 
     self._step(v_city)  # the car reaches the new limit: no distance any more

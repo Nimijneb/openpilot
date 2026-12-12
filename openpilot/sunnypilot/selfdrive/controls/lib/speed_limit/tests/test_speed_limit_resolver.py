@@ -11,7 +11,8 @@ from openpilot.common.parameterized import parameterized
 
 from openpilot.cereal import custom
 from openpilot.common.realtime import DT_MDL
-from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit import LIMIT_MAX_MAP_DATA_AGE, LIMIT_APPROACH_LAG
+from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit import LIMIT_MAX_MAP_DATA_AGE, LIMIT_APPROACH_LAG, \
+  LIMIT_APPROACH_DECEL, LIMIT_APPROACH_MARGIN
 
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_resolver import SpeedLimitResolver, ALL_SOURCES
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.common import Policy
@@ -223,4 +224,4 @@ class TestSpeedLimitAhead(OpenpilotTestCase):
 
 def approach_speed_distance(v_target, v_ego):
   """Distance ahead at which approach_speed() equals v_ego."""
-  return (v_ego ** 2 - v_target ** 2) / 2. + v_ego * LIMIT_APPROACH_LAG
+  return (v_ego ** 2 - v_target ** 2) / (2. * LIMIT_APPROACH_DECEL) + v_ego * LIMIT_APPROACH_LAG + LIMIT_APPROACH_MARGIN
