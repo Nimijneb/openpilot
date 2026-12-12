@@ -26,7 +26,10 @@ SPEED_LIMIT_MODE_DESCRIPTIONS = [
   tr("Off: Disables the Speed Limit functions."),
   tr("Information: Displays the current road's speed limit."),
   tr("Warning: Provides a warning when exceeding the current road's speed limit."),
-  tr("Assist: Adjusts the vehicle's cruise speed based on the current road's speed limit when operating the +/- buttons."),
+  tr("Assist: Adjusts the vehicle's cruise speed to the road's speed limit plus your offset, and slows down ahead of a " +
+     "lower limit on the map so you reach it where it begins. Map limits come from OpenStreetMap, which is crowd-sourced " +
+     "and often missing or out of date, and rarely includes construction or school zones. It is a driver aid: " +
+     "you stay responsible for your speed."),
 ]
 
 SPEED_LIMIT_OFFSET_DESCRIPTIONS = [

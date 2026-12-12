@@ -11,7 +11,8 @@ from openpilot.common.parameterized import parameterized
 
 from openpilot.cereal import custom
 from openpilot.common.realtime import DT_MDL
-from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit import LIMIT_MAX_MAP_DATA_AGE
+from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit import LIMIT_MAX_MAP_DATA_AGE, LIMIT_APPROACH_LAG, \
+  LIMIT_APPROACH_DECEL, LIMIT_APPROACH_MARGIN
 
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_resolver import SpeedLimitResolver, ALL_SOURCES
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.common import Policy
@@ -47,9 +48,10 @@ def setup_sm_mock(mocker):
     'speedLimitAheadDistance': 0.,
   }, mocker)
   gps_data = create_mock({
-    'unixTimestampMillis': time.monotonic() * 1e3,
+    'unixTimestampMillis': time.monotonic() * 1e3,  # not read any more: the fix's age comes from sm.recv_time
   }, mocker)
   sm_mock = mocker.MagicMock()
+  sm_mock.recv_time = {'gpsLocation': time.monotonic()}
   sm_mock.__getitem__.side_effect = lambda key: {
     'carState': car_state,
     'liveMapDataSP': live_map_data,
@@ -158,7 +160,68 @@ class TestSpeedLimitResolverValidation(OpenpilotTestCase):
     resolver = resolver_class()
     resolver.policy = policy
     sm_mock = mocker.MagicMock()
-    sm_mock['gpsLocation'].unixTimestampMillis = (time.monotonic() - 2 * LIMIT_MAX_MAP_DATA_AGE) * 1e3
+    sm_mock.recv_time = {'gpsLocation': time.monotonic() - 2 * LIMIT_MAX_MAP_DATA_AGE}
     resolver._get_from_map_data(sm_mock)
     assert resolver.limit_solutions[SpeedLimitSource.map] == 0.
     assert resolver.distance_solutions[SpeedLimitSource.map] == 0.
+
+
+class TestSpeedLimitAhead(OpenpilotTestCase):
+  """A lower map limit ahead is handed on with its distance once the braking curve to it reaches the current speed."""
+
+  def setup_method(self):
+    self.resolver = SpeedLimitResolver()
+    self.resolver.policy = Policy.map_data_only
+    self.resolver.offset_type = 0
+    self.resolver.update_params = lambda: None
+
+  def _sm(self, mocker, limit, ahead, distance, fix_age=0.):
+    live_map_data = create_mock({
+      'speedLimit': limit, 'speedLimitValid': limit > 0.,
+      'speedLimitAhead': ahead, 'speedLimitAheadValid': ahead > 0., 'speedLimitAheadDistance': distance,
+    }, mocker)
+    sm = mocker.MagicMock()
+    sm.recv_time = {'gpsLocation': time.monotonic() - fix_age}
+    sm.__getitem__.side_effect = lambda key: {
+      'liveMapDataSP': live_map_data,
+      'carStateSP': create_mock({'speedLimit': 0.}, mocker),
+      'gpsLocation': create_mock({}, mocker),
+    }[key]
+    return sm
+
+  def test_no_fix_ignores_map(self, mocker):
+    sm = self._sm(mocker, 29., 0., 0.)
+    sm.recv_time = {'gpsLocation': 0.}
+    self.resolver.update(29., sm)
+    assert self.resolver.speed_limit == 0.
+
+  def test_handed_on_at_the_curve_not_before(self, mocker):
+    v, ahead = 29., 15.6
+    start = approach_speed_distance(ahead, v)
+    self.resolver.update(v, self._sm(mocker, v, ahead, start + 100.))
+    assert self.resolver.speed_limit == v and self.resolver.distance == 0.
+    self.resolver.update(v, self._sm(mocker, v, ahead, start - 1.))
+    assert self.resolver.speed_limit == ahead
+    assert abs(self.resolver.distance - (start - 1.)) < 0.5  # less the few ms since the fix
+
+  def test_distance_counts_travel_since_fix(self, mocker):
+    v, ahead = 29., 15.6
+    self.resolver.update(v, self._sm(mocker, v, ahead, 200., fix_age=1.))
+    assert self.resolver.speed_limit == ahead
+    assert abs(self.resolver.distance - (200. - v)) < 0.5  # 1 s at 29 m/s, give or take the test's own runtime
+
+  def test_stays_handed_on_when_slowed_by_a_lead(self, mocker):
+    v, ahead = 29., 15.6
+    self.resolver.update(v, self._sm(mocker, v, ahead, 200.))
+    assert self.resolver.speed_limit == ahead
+    self.resolver.update(16., self._sm(mocker, v, ahead, 190.))  # a lead slowed the car far below the curve
+    assert self.resolver.speed_limit == ahead
+
+  def test_higher_limit_ahead_waits_for_the_sign(self, mocker):
+    self.resolver.update(15.6, self._sm(mocker, 15.6, 29., 10.))
+    assert self.resolver.speed_limit == 15.6 and self.resolver.distance == 0.
+
+
+def approach_speed_distance(v_target, v_ego):
+  """Distance ahead at which approach_speed() equals v_ego."""
+  return (v_ego ** 2 - v_target ** 2) / (2. * LIMIT_APPROACH_DECEL) + v_ego * LIMIT_APPROACH_LAG + LIMIT_APPROACH_MARGIN

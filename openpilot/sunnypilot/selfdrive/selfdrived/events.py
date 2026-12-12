@@ -79,10 +79,10 @@ def speed_limit_denied_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.
 def speed_limit_speed_kept_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int,
                                  personality) -> Alert:
   v = sm['longitudinalPlanSP'].speedLimit.assist.vTarget
-  text = f"Keeping {_limit_str(v, metric)}" if 0 < v < 250 / 3.6 else "Keeping your speed"
+  text = f"Holding {_limit_str(v, metric)}" if 0 < v < 250 / 3.6 else "Holding your speed"
   return Alert(
     text,
-    "Until the next speed limit sign",
+    "Tap stalk down to follow speed limits",
     AlertStatus.normal, AlertSize.mid,
     Priority.LOW, VisualAlert.none, AudibleAlertSP.promptSingleLow, 4.)
 
