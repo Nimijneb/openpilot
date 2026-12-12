@@ -21,7 +21,7 @@ from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.car.cruise import V_CRUISE_UNSET
 from openpilot.sunnypilot import PARAMS_UPDATE_PERIOD
 from openpilot.sunnypilot.selfdrive.car import interfaces as sunnypilot_interfaces
-from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit import PCM_LONG_REQUIRED_MAX_SET_SPEED
+from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit import PCM_LONG_REQUIRED_MAX_SET_SPEED, LIMIT_APPROACH_LAG, approach_speed
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.common import Mode
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_assist import SpeedLimitAssist, \
   PRE_ACTIVE_GUARD_PERIOD, ACTIVE_STATES, CRUISE_BUTTON_CONFIRM_HOLD, DENY_WINDOW, DROP_GRACE_PERIOD
@@ -682,3 +682,53 @@ class TestSpeedLimitDenyRivian(OpenpilotTestCase):
     self._tap(ButtonType.decelCruise)
     self._step(SPEED_LIMITS['city'])
     assert not self.sla.speed_limit_denied
+
+  # Approach: the resolver hands a lower map limit on early, with the distance to where it begins
+
+  def _step_ahead(self, limit, distance, frames=1, v_ego=None):
+    v_ego = limit if v_ego is None else v_ego
+    for _ in range(frames):
+      self.sla.update(True, False, v_ego, 0, SPEED_LIMITS['freeway'], limit, limit, True, distance, self.events_sp)
+
+  def test_lower_limit_ahead_skips_grace_and_follows_the_curve(self):
+    v_hwy, v_city = SPEED_LIMITS['highway'], SPEED_LIMITS['city']
+    self._drive_at(v_hwy)
+    distance = (v_hwy ** 2 - v_city ** 2) / 2. + v_hwy * LIMIT_APPROACH_LAG
+    self._step_ahead(v_city, distance, v_ego=v_hwy)
+    assert not self.sla.speed_limit_pending
+    assert self.sla.approaching
+    assert abs(self.sla.output_v_target - v_hwy) < 0.05  # curve starts at the current speed
+
+    self._step_ahead(v_city, distance / 2., v_ego=v_hwy)
+    assert v_city < self.sla.output_v_target < v_hwy
+    assert self.sla.output_v_target == approach_speed(v_city, distance / 2., v_hwy)
+
+    self._step_ahead(v_city, v_city * LIMIT_APPROACH_LAG, v_ego=v_city)
+    assert self.sla.output_v_target == v_city
+
+    self._step(v_city)  # the car reaches the new limit: no distance any more
+    assert not self.sla.approaching
+    assert self.sla.output_v_target == v_city
+
+  def test_approach_never_raises_the_target(self):
+    v_hwy, v_city = SPEED_LIMITS['highway'], SPEED_LIMITS['city']
+    self._drive_at(v_hwy)
+    self._step_ahead(v_city, 5000., v_ego=v_hwy + 5.)  # driving over the limit, sign far ahead
+    assert self.sla.output_v_target == v_hwy
+
+  def test_deny_during_approach_keeps_previous_limit(self):
+    v_hwy, v_city = SPEED_LIMITS['highway'], SPEED_LIMITS['city']
+    self._drive_at(v_hwy)
+    self._step_ahead(v_city, 300., frames=int(2 / DT_MDL), v_ego=v_hwy)
+    self._tap(ButtonType.decelCruise)
+    self._step_ahead(v_city, 100., v_ego=v_hwy)
+    assert self.sla.speed_limit_denied
+    assert not self.sla.approaching
+    assert self.sla.output_v_target == v_hwy
+
+  def test_camera_drop_still_waits_out_grace(self):
+    # a drop with no distance (a camera sign, or a map limit the car is already inside) keeps the grace period
+    self._drive_at(SPEED_LIMITS['highway'])
+    self._step_ahead(SPEED_LIMITS['city'], 0., v_ego=SPEED_LIMITS['highway'])
+    assert self.sla.speed_limit_pending
+    assert self.sla.output_v_target == SPEED_LIMITS['highway']

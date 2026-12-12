@@ -85,7 +85,7 @@ def _planner(monkeypatch, raw, cruise, lead):
   planner.mpc = DeterministicMPC(lead)
   planner.accel_boost = AccelBoost()
   planner.set_speed_assist = SetSpeedAssist()  # off unless its toggle is on
-  planner.sla = SimpleNamespace(speed_limit_pending=False)  # no lower speed limit waiting
+  planner.sla = SimpleNamespace(speed_limit_pending=False, approaching=False)  # no lower speed limit waiting or ahead
   planner.curve_speed = CurveSpeed(DT_MDL)
   planner.params = SettingParams()
   planner.model_controls_speed = True
@@ -378,6 +378,16 @@ def test_on_slows_firmer_to_a_lower_speed_limit(monkeypatch, over, floor):
   accels = [a for a, _ in _run(planner, sm, 60)]
   assert planner.a_cruise == pytest.approx(floor)
   assert all(b - a >= -0.8 * DT_MDL - 1e-9 for a, b in zip(accels, accels[1:], strict=False))  # still jerk-limited
+
+
+def test_on_follows_the_approach_to_a_lower_limit_ahead(monkeypatch):
+  # slowing ahead of a lower limit, the ceiling already falls along a braking curve: follow it at the speed cap's limit at
+  # once, not only once the car is 3 m/s over it
+  planner, sm = _setup(monkeypatch, True, raw=3.0, cruise=0.0, lead=3.0)
+  _speed_cap(monkeypatch, planner, TargetSource.speedLimitAssist, V_EGO - 1.5)
+  planner.sla.approaching = True
+  _run(planner, sm, 60)
+  assert planner.a_cruise == pytest.approx(A_CRUISE_MIN_SPEED_CAP)
 
 
 def test_back_to_the_gentle_limit_is_eased(monkeypatch):

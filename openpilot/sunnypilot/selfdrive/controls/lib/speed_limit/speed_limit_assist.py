@@ -15,7 +15,8 @@ from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.sunnypilot import PARAMS_UPDATE_PERIOD
 from openpilot.sunnypilot.selfdrive.selfdrived.events import EventsSP
-from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit import PCM_LONG_REQUIRED_MAX_SET_SPEED, CONFIRM_SPEED_THRESHOLD
+from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit import PCM_LONG_REQUIRED_MAX_SET_SPEED, CONFIRM_SPEED_THRESHOLD, \
+                                                                     approach_speed
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.common import Mode
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.helpers import compare_cluster_target, set_speed_limit_assist_availability
 
@@ -51,7 +52,9 @@ CRUISE_BUTTON_CONFIRM_HOLD = 0.5  # secs.
 # decelCruise is the button that *confirms* a lower limit, so it cannot also deny one.
 DENY_WINDOW = 10.  # secs.
 # Fork: on a stock-harness Rivian a *lower* posted limit waits this long before it applies, so a misread
-# (e.g. a frontage-road sign) can be denied before the truck starts slowing. Higher limits apply at once.
+# (e.g. a frontage-road sign) can be denied before the truck starts slowing. Higher limits apply at once. A lower map limit
+# seen coming (the resolver hands it on with a distance) doesn't wait: waiting would only make the truck reach it late, and
+# the approach starts gently, so a stalk-down tap within DENY_WINDOW still keeps the previous limit.
 DROP_GRACE_PERIOD = 5.  # secs.
 DENY_BUTTONS = (ButtonType.decelCruise,)
 # Fork (stock-harness Rivian): outside DENY_WINDOW, a stalk-down tap while driving above or below the applied limit keeps
@@ -125,6 +128,8 @@ class SpeedLimitAssist:
     self._pending_time_left = 0.
     self._denied_prev = False
     self._pending_prev = False
+    self._change_seen_ahead = False  # the last limit change came with a distance (a map limit ahead), so no grace
+    self._limit_before_approach = 0.  # the limit being driven before the approach to a lower one ahead began
 
     # TODO-SP: SLA's own output_a_target for planner
     # Solution functions mapped to respective states
@@ -169,12 +174,31 @@ class SpeedLimitAssist:
     else:
       events_sp.add(EventNameSP.speedLimitActive)
 
+  @property
+  def approaching(self) -> bool:
+    """Slowing ahead of a lower limit that begins `distance` metres on (the resolver hands it on early, with the distance).
+    Not while a drop waits out its grace, is denied, or a kept speed replaces the limit: those drive another speed."""
+    return self._has_speed_limit and self._distance > 0. and self._limit_before_approach > self._speed_limit_final_last and \
+           not (self.speed_limit_pending or self.speed_limit_denied or self.speed_kept)
+
+  def _target_with_approach(self) -> float:
+    # Follow the braking curve down to the new limit so the car is at it (plus offset) where it begins. The curve is never
+    # above the limit that was being driven before, so handing a limit on early can't speed the car up.
+    if self.approaching:
+      return min(self._limit_before_approach, approach_speed(self._speed_limit_final_last, self._distance, self.v_ego))
+    return self._speed_limit_final_last
+
+  def _update_limit_before_approach(self) -> None:
+    if not (self._has_speed_limit and self._distance > 0.) or self._limit_before_approach <= 0. or \
+       self.speed_limit_pending or self.speed_limit_denied or self.speed_kept:
+      self._limit_before_approach = self._speed_limit_final_last if self._has_speed_limit else 0.
+
   def get_v_target_from_control(self) -> float:
     if self._has_speed_limit:
       if self.pcm_op_long and self.is_enabled:
-        return self._speed_limit_final_last
+        return self._target_with_approach()
       if not self.pcm_op_long and self.is_active:
-        return self._speed_limit_final_last
+        return self._target_with_approach()
 
     # Fallback
     return V_CRUISE_UNSET
@@ -265,6 +289,7 @@ class SpeedLimitAssist:
       self._limit_before_change = self._applied_limit
       self._limit_change_frame = self.frame
       self._raw_limit_prev = limit
+      self._change_seen_ahead = self._distance > 0.
 
     since_change = (self.frame - self._limit_change_frame) * DT_MDL if self._limit_change_frame >= 0 else float('inf')
     is_change = limit > 0. and self._limit_before_change > 0. and abs(limit - self._limit_before_change) > 0.1
@@ -298,7 +323,7 @@ class SpeedLimitAssist:
     elif self.speed_kept:
       out = self._kept_speed
       self._pending_limit, self._pending_time_left = 0., 0.
-    elif is_drop and since_change < DROP_GRACE_PERIOD:
+    elif is_drop and since_change < DROP_GRACE_PERIOD and not self._change_seen_ahead:
       out = self._limit_before_change
       self._pending_limit, self._pending_time_left = limit, DROP_GRACE_PERIOD - since_change
     else:
@@ -592,5 +617,6 @@ class SpeedLimitAssist:
 
     self.output_v_target = self.get_v_target_from_control()
     self.output_a_target = self.get_a_target_from_control()
+    self._update_limit_before_approach()
 
     self.frame += 1

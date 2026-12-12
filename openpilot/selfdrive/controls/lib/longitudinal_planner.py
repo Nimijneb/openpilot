@@ -193,6 +193,10 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
         # over. Slow to it firmer than the gentle cruise ease-off, up to the same -1.2 the legacy speed control uses, as the
         # overspeed grows from 1 to 3 m/s. Curve and other caps keep upstream's limit, since the model sees curves itself.
         min_accel = float(np.interp(v_ego - v_cruise, SPEED_CAP_OVERSPEED, [A_CRUISE_MIN, A_CRUISE_MIN_SPEED_CAP]))
+        if self.sla.approaching:
+          # slowing ahead of a lower limit: the ceiling already falls along a gentle braking curve, so follow it at once
+          # instead of waiting to be 3 m/s over it, or the car reaches the new limit well past where it begins
+          min_accel = A_CRUISE_MIN_SPEED_CAP
     else:
       steer_angle_without_offset = sm['carState'].steeringAngleDeg - sm['vehicleParameters'].angleOffsetDeg
       max_accel = min(get_max_accel(v_ego), limit_accel_in_turns(v_ego, steer_angle_without_offset, self.CP))
@@ -211,7 +215,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
       # Set Speed Assist (from EVPilot): when only the model holds the car under the set speed, raise the model's request
       # toward the cruise ramp. Lead MPC and cruise stay in the min() below, so never past a lead or the set speed.
       output_a_target_e2e = self.set_speed_assist.update(sm, output_a_target_e2e, self.a_cruise,
-                                                         limit_dropping=self.sla.speed_limit_pending)
+                                                         limit_dropping=self.sla.speed_limit_pending or self.sla.approaching)
       if self.model_switch_blending:
         # just switched on: bring the model's braking in gradually. Only the model's request is held back;
         # braking for a lead car is never delayed.
