@@ -39,6 +39,7 @@ def wait_for_chestnut(timeout: float = 10.) -> None:
     time.sleep(0.1)
 
 def chestnut_compiled() -> bool:
+  # fork: keep the big model (Jetlink). Upstream #39550 forces the small model by returning False here.
   path = modeld_pkl_path(chestnut=True)
   # the big model is only built for releases, in a dev checkout it's a git LFS pointer
   return path.is_file() and path.stat().st_size > 1024 and all(
