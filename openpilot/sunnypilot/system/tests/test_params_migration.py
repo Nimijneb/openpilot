@@ -7,7 +7,8 @@ See the LICENSE.md file in the root directory for more details.
 
 from openpilot.common.params import Params
 from openpilot.common.test import OpenpilotTestCase
-from openpilot.sunnypilot.system.params_migration import _migrate_model_bundle_slots, _migrate_rivian_enhanced_mads
+from openpilot.sunnypilot.system.params_migration import TORQUE_CONTROL_TUNE_MIGRATION_VERSION, _migrate_model_bundle_slots, \
+  _migrate_rivian_enhanced_mads, _migrate_torque_control_tune
 
 
 class TestModelBundleSlotMigration(OpenpilotTestCase):
@@ -71,3 +72,52 @@ class TestRivianEnhancedMadsMigration:
     params = _FakeParams({"CarPlatformBundle": {"brand": "rivian"}, "RivianEnhancedMads": False})
     _migrate_rivian_enhanced_mads(params)
     assert params.values["RivianEnhancedMads"] is False
+class TestTorqueControlTuneMigration(OpenpilotTestCase):
+  def test_clears_seeded_v0(self):
+    params = Params()
+    params.put("TorqueControlTune", 0.0, block=True)
+    _migrate_torque_control_tune(params)
+    assert params.get("TorqueControlTune") is None
+    assert params.get("TorqueControlTuneMigrated") == TORQUE_CONTROL_TUNE_MIGRATION_VERSION
+
+  def test_keeps_v0_with_enforce_torque(self):
+    params = Params()
+    params.put_bool("EnforceTorqueControl", True, block=True)
+    params.put("TorqueControlTune", 0.0, block=True)
+    _migrate_torque_control_tune(params)
+    assert params.get("TorqueControlTune") == 0.0
+    assert params.get("TorqueControlTuneMigrated") == TORQUE_CONTROL_TUNE_MIGRATION_VERSION
+
+  def test_keeps_v1(self):
+    params = Params()
+    params.put("TorqueControlTune", 1.0, block=True)
+    _migrate_torque_control_tune(params)
+    assert params.get("TorqueControlTune") == 1.0
+
+  def test_v0_chosen_after_migration_stays(self):
+    params = Params()
+    _migrate_torque_control_tune(params)
+    params.put("TorqueControlTune", 0.0, block=True)
+    _migrate_torque_control_tune(params)
+    assert params.get("TorqueControlTune") == 0.0
+
+
+class TestRivianKeepsTorqueV0:
+  """Rivian keeps the v0 torque tune it has always driven on when upstream moves the default to v1."""
+
+  def test_rivian_v0_kept(self):
+    params = _FakeParams({"CarPlatformBundle": {"brand": "rivian"}, "TorqueControlTune": 0.0})
+    params.remove = lambda key: params.values.pop(key, None)
+    params.put = lambda key, value, block=False: params.values.__setitem__(key, value)
+    params.get_bool = lambda key: bool(params.values.get(key))
+    _migrate_torque_control_tune(params)
+    assert params.values["TorqueControlTune"] == 0.0
+    assert params.values["TorqueControlTuneMigrated"] == TORQUE_CONTROL_TUNE_MIGRATION_VERSION
+
+  def test_other_brand_moves_to_v1(self):
+    params = _FakeParams({"CarPlatformBundle": {"brand": "tesla"}, "TorqueControlTune": 0.0})
+    params.remove = lambda key: params.values.pop(key, None)
+    params.put = lambda key, value, block=False: params.values.__setitem__(key, value)
+    params.get_bool = lambda key: bool(params.values.get(key))
+    _migrate_torque_control_tune(params)
+    assert "TorqueControlTune" not in params.values

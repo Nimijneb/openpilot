@@ -6,6 +6,7 @@ the cruise ramp gets back the acceleration and turn limits of the old Chill plan
 while driving: the planner picks the change up within half a second, not at a crawl, and eases it in. Only the MPC
 solver result and the unrelated sunnypilot controllers are seams; the planner update itself runs unchanged.
 """
+import itertools
 from types import SimpleNamespace
 
 import numpy as np
@@ -22,6 +23,7 @@ from openpilot.selfdrive.controls.lib.longitudinal_planner import (LongitudinalP
                                                                    A_CRUISE_MIN, A_CRUISE_MIN_SPEED_CAP, MODEL_SWITCH_JERK,
                                                                    MODEL_SWITCH_MIN_SPEED, MODEL_SWITCH_REFRESH_FRAMES)
 from openpilot.sunnypilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlannerSP, LongitudinalPlanSource as TargetSource
+from openpilot.sunnypilot.selfdrive.controls.lib.stop_hold import StopHold
 
 Source = log.LongitudinalPlan.LongitudinalPlanSource
 
@@ -84,6 +86,7 @@ def _planner(monkeypatch, raw, cruise, lead):
   planner.CP = structs.CarParams(openpilotLongitudinalControl=True, longitudinalActuatorDelay=0.35)
   planner.mpc = DeterministicMPC(lead)
   planner.accel_boost = AccelBoost()
+  planner.stop_hold = StopHold()  # LongitudinalPlannerSP.__init__ is skipped, and output_should_stop reads it
   planner.set_speed_assist = SetSpeedAssist()  # off unless its toggle is on
   planner.sla = SimpleNamespace(speed_limit_pending=False)  # no lower speed limit waiting
   planner.curve_speed = CurveSpeed(DT_MDL)
@@ -248,7 +251,7 @@ def test_switching_off_eases_out_of_the_model_braking(monkeypatch):
   assert _switch(planner, sm, False) == pytest.approx(-1.0)
   out = _run(planner, sm, 60)
   accels = [-1.0] + [a for a, _ in out]
-  steps = [b - a for a, b in zip(accels, accels[1:], strict=False)]
+  steps = [b - a for a, b in itertools.pairwise(accels)]
   assert max(steps) == pytest.approx(STEP)  # no jump: rises at the easing rate
   assert all(s <= STEP + 1e-9 for s in steps)
   assert accels[-1] == pytest.approx(0.5, abs=1e-6)  # and does get to cruise
@@ -262,7 +265,7 @@ def test_switching_on_eases_into_the_model_braking(monkeypatch):
   assert _switch(planner, sm, True) == pytest.approx(0.5, abs=1e-6)
   out = _run(planner, sm, 60)
   accels = [0.5] + [a for a, _ in out]
-  steps = [b - a for a, b in zip(accels, accels[1:], strict=False)]
+  steps = [b - a for a, b in itertools.pairwise(accels)]
   assert min(steps) == pytest.approx(-STEP)
   assert all(s >= -STEP - 1e-9 for s in steps)
   assert accels[-1] == pytest.approx(-1.0)
@@ -352,7 +355,7 @@ def test_off_lets_curve_and_speed_controllers_slow_as_planned(monkeypatch, sourc
   _speed_cap(monkeypatch, planner, source, V_EGO - 5.0)
   accels = [a for a, _ in _run(planner, sm, 60)]
   assert min(accels) == pytest.approx(A_CRUISE_MIN_SPEED_CAP)
-  assert all(b - a >= -0.8 * DT_MDL - 1e-9 for a, b in zip(accels, accels[1:], strict=False))  # still jerk-limited
+  assert all(b - a >= -0.8 * DT_MDL - 1e-9 for a, b in itertools.pairwise(accels))  # still jerk-limited
 
 
 def test_off_keeps_a_lower_set_speed_gentle(monkeypatch):
@@ -377,7 +380,7 @@ def test_on_slows_firmer_to_a_lower_speed_limit(monkeypatch, over, floor):
   _speed_cap(monkeypatch, planner, TargetSource.speedLimitAssist, V_EGO - over)
   accels = [a for a, _ in _run(planner, sm, 60)]
   assert planner.a_cruise == pytest.approx(floor)
-  assert all(b - a >= -0.8 * DT_MDL - 1e-9 for a, b in zip(accels, accels[1:], strict=False))  # still jerk-limited
+  assert all(b - a >= -0.8 * DT_MDL - 1e-9 for a, b in itertools.pairwise(accels))  # still jerk-limited
 
 
 def test_back_to_the_gentle_limit_is_eased(monkeypatch):
@@ -387,7 +390,7 @@ def test_back_to_the_gentle_limit_is_eased(monkeypatch):
   _run(planner, sm, 60)
   _speed_cap(monkeypatch, planner, TargetSource.cruise, V_EGO - 5.0)
   accels = [A_CRUISE_MIN_SPEED_CAP] + [a for a, _ in _run(planner, sm, 30)]
-  assert max(b - a for a, b in zip(accels, accels[1:], strict=False)) <= 0.8 * DT_MDL + 1e-9
+  assert max(b - a for a, b in itertools.pairwise(accels)) <= 0.8 * DT_MDL + 1e-9
   assert accels[-1] == pytest.approx(A_CRUISE_MIN)
 
 
