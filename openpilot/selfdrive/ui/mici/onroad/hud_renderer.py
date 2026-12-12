@@ -20,12 +20,13 @@ SET_SPEED_NA = 255
 KM_TO_MILE = 0.621371
 CRUISE_DISABLED_CHAR = '–'
 # EVPilot "always show set speed": after the big MAX fades, a compact chip stays in the top left of the camera
-CHIP_NUMBER_SIZE = 30
-CHIP_LABEL_SIZE = 11
+# about 1.5x the first size, which was hard to read on the comma four screen; still well under the big MAX box
+CHIP_NUMBER_SIZE = 46
+CHIP_LABEL_SIZE = 17
 CHIP_MARGIN = 8
-CHIP_PAD_X = 9
-CHIP_PAD_TOP = 4
-CHIP_PAD_BOTTOM = 5
+CHIP_PAD_X = 13
+CHIP_PAD_TOP = 5
+CHIP_PAD_BOTTOM = 7
 CHIP_GAP = 2
 CHIP_BG = rl.Color(0, 0, 0, 115)
 

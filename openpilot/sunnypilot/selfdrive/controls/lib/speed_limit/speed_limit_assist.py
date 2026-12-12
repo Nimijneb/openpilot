@@ -56,6 +56,10 @@ DENY_WINDOW = 10.  # secs.
 # seen coming (the resolver hands it on with a distance) doesn't wait: waiting would only make the truck reach it late, and
 # the approach starts gently, so a stalk-down tap within DENY_WINDOW still keeps the previous limit.
 DROP_GRACE_PERIOD = 2.5  # secs. Was 5: the truck stayed over a lower limit too long (12-11 drive).
+# m/s (0.5 mph). A lower limit that the truck is already at or under (within this) when it changes skips the grace and its
+# countdown alert: there is nothing to slow for, so "Speed limit 27 mph in 3 s" while doing 25 only adds noise (12-12 drive).
+# The new limit applies at once, and a stalk-down tap within DENY_WINDOW still keeps the previous one.
+DROP_UNDER_LIMIT_MARGIN = 0.5 * CV.MPH_TO_MS
 DENY_BUTTONS = (ButtonType.decelCruise,)
 # Fork (stock-harness Rivian): holding the stalk fully down for 0.5 s while engaged (reported as setCruise) pins the current
 # speed. The pin replaces the limit in effect when it was set (a map limit that's too high, or a town limit held onto an
@@ -132,6 +136,7 @@ class SpeedLimitAssist:
     self._denied_prev = False
     self._pending_prev = False
     self._change_seen_ahead = False  # the last limit change came with a distance (a map limit ahead), so no grace
+    self._change_under_limit = False  # the truck was already at or under the last limit when it changed, so no grace
     self._limit_before_approach = 0.  # the limit being driven before the approach to a lower one ahead began
 
     # TODO-SP: SLA's own output_a_target for planner
@@ -275,7 +280,8 @@ class SpeedLimitAssist:
 
   def _apply_deny(self, speed_limit_final_last: float) -> float:
     """Returns the limit SLA should drive to. On a stock-harness Rivian:
-    - a lower posted limit is held off for DROP_GRACE_PERIOD (the previous limit is kept meanwhile);
+    - a lower posted limit is held off for DROP_GRACE_PERIOD (the previous limit is kept meanwhile), unless the truck is
+      already at or under it;
     - a stalk-down tap within DENY_WINDOW of a change keeps the previous limit until a different one is posted;
     - a full stalk-down hold pins the current speed (see PIN_BUTTONS); any other stalk-down tap clears the pin."""
     deny, undeny, pin = self._deny_request, self._undeny_request, self._pin_request
@@ -299,6 +305,7 @@ class SpeedLimitAssist:
       self._limit_change_frame = self.frame
       self._raw_limit_prev = limit
       self._change_seen_ahead = self._distance > 0.
+      self._change_under_limit = self.v_ego <= limit + DROP_UNDER_LIMIT_MARGIN
       self._kept_overrides = False  # a new limit: the pin is only a ceiling from here on
 
     since_change = (self.frame - self._limit_change_frame) * DT_MDL if self._limit_change_frame >= 0 else float('inf')
@@ -332,7 +339,7 @@ class SpeedLimitAssist:
     elif self.pin_overrides:
       out = self._kept_speed
       self._pending_limit, self._pending_time_left = 0., 0.
-    elif is_drop and since_change < DROP_GRACE_PERIOD and not self._change_seen_ahead:
+    elif is_drop and since_change < DROP_GRACE_PERIOD and not self._change_seen_ahead and not self._change_under_limit:
       out = self._limit_before_change
       self._pending_limit, self._pending_time_left = limit, DROP_GRACE_PERIOD - since_change
     else:
