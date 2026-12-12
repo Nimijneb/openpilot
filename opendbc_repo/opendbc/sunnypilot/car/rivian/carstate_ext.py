@@ -22,6 +22,9 @@ MIN_SET_SPEED = 20 * CV.MPH_TO_MS
 # A stalk-down tap counts as a decelCruise press (Speed Limit Assist's "deny this limit" button) only once
 # ACC has been on this long, so the tap that engages ACC never denies anything. 100 Hz frames.
 DENY_TAP_MIN_ACC_FRAMES = 50
+# Holding the stalk fully down (DOWN_2) this long while ACC is on, and not to resume, is reported as a setCruise press +
+# release: Speed Limit Assist pins the current speed. 100 Hz frames, so 0.5 s.
+PIN_HOLD_FRAMES = 50
 # ACM_tsrSpdDisClsMain: 1-252 a limit in cluster units, 0 no sign shown, 253 unlimited, 254/255 reserved/invalid.
 # Ported from EVPilot (evpilotgo/openpilot f0be6dd).
 TSR_SPEED_MAX = 252
@@ -55,6 +58,8 @@ class CarStateExt:
     self._prev_stalk_down: bool = False
     self._frames_since_acc_on: int = 0
     self._deny_tap: bool = False
+    self._pin_hold_frames: int = 0
+    self._pin_armed: bool = False
 
   def update_stalk_controls(self, ret: structs.CarState, can_parsers: dict[StrEnum, CANParser]) -> list:
     cp = can_parsers[Bus.pt]
@@ -139,6 +144,19 @@ class CarStateExt:
       button_events.append(structs.CarState.ButtonEvent(pressed=True, type=ButtonType.decelCruise))
       button_events.append(structs.CarState.ButtonEvent(pressed=False, type=ButtonType.decelCruise))
       self._deny_tap = False
+
+    # A DOWN_2 hold while ACC has been on a while pins the speed. One armed for Resume (just after engaging, or below the
+    # minimum set speed) stays a resume, and only the first 0.5 s of a hold counts, so a long hold pins once.
+    # The hold must start after that, so the press that engages ACC never pins however long it is held.
+    if stalk_down2 and not self._prev_stalk_down2:
+      self._pin_armed = ret.cruiseState.enabled and self._frames_since_acc_on >= DENY_TAP_MIN_ACC_FRAMES
+    if stalk_down2 and ret.cruiseState.enabled and not self._resume_eligible and self._pin_armed:
+      self._pin_hold_frames += 1
+      if self._pin_hold_frames == PIN_HOLD_FRAMES:
+        button_events.append(structs.CarState.ButtonEvent(pressed=True, type=ButtonType.setCruise))
+        button_events.append(structs.CarState.ButtonEvent(pressed=False, type=ButtonType.setCruise))
+    else:
+      self._pin_hold_frames = 0
 
     self._prev_cruise_enabled = ret.cruiseState.enabled
     self._prev_stalk_down2 = stalk_down2

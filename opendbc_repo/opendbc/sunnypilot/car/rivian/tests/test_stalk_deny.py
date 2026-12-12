@@ -5,7 +5,7 @@ This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
 from opendbc.car import structs
-from opendbc.sunnypilot.car.rivian.carstate_ext import CarStateExt, DENY_TAP_MIN_ACC_FRAMES
+from opendbc.sunnypilot.car.rivian.carstate_ext import CarStateExt, DENY_TAP_MIN_ACC_FRAMES, PIN_HOLD_FRAMES
 
 ButtonType = structs.CarState.ButtonEvent.Type
 
@@ -33,6 +33,8 @@ class TestStalkDenyTap:
     cs._prev_stalk_down = False
     cs._frames_since_acc_on = 0
     cs._deny_tap = False
+    cs._pin_hold_frames = 0
+    cs._pin_armed = False
     self.cs = cs
     self.parser = _FakeParser()
 
@@ -74,3 +76,37 @@ class TestStalkDenyTap:
     for vdm in (DOWN_1, IDLE):
       events += self._step(vdm, cruise=False)
     assert events == []
+
+
+class TestStalkPinHold(TestStalkDenyTap):
+  """Holding DOWN_2 for 0.5 s while ACC has been on is reported once as a setCruise press + release (Assist pins the speed)."""
+
+  def _hold(self, frames, cruise=True):
+    events = []
+    for _ in range(frames):
+      events += self._step(DOWN_2, cruise)
+    return events
+
+  def test_hold_pins_once(self):
+    self._engaged()
+    assert self._hold(PIN_HOLD_FRAMES - 1) == []
+    assert self._hold(1) == [(ButtonType.setCruise, True), (ButtonType.setCruise, False)]
+    assert self._hold(200) == []  # holding on doesn't pin again
+    assert self._step(IDLE) == []  # and the release is not a deny tap
+
+  def test_short_down_2_does_not_pin(self):
+    self._engaged()
+    events = self._hold(PIN_HOLD_FRAMES - 10)
+    events += self._step(IDLE)
+    assert events == []
+
+  def test_hold_armed_for_resume_does_not_pin(self):
+    self.cs._resume_enabled = True
+    events = self._step(IDLE, cruise=False)
+    events += self._hold(PIN_HOLD_FRAMES + 5)  # engages with DOWN_2 held: Resume, not a pin
+    assert (ButtonType.setCruise, True) not in events
+
+  def test_hold_from_engaging_never_pins(self):
+    events = self._step(IDLE, cruise=False)
+    events += self._hold(DENY_TAP_MIN_ACC_FRAMES + PIN_HOLD_FRAMES + 100)  # engaged with DOWN_2 and kept holding
+    assert (ButtonType.setCruise, True) not in events

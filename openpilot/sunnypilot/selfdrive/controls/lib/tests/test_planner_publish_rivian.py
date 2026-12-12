@@ -1,6 +1,6 @@
 """
 Runs the real LongitudinalPlanner, update() and publish() as plannerd calls them, engaged, for a Rivian R1 in its three
-setups and all three driving personalities, with Speed Limit Assist (a limit drop, a deny tap and a keep-speed tap),
+setups and all three driving personalities, with Speed Limit Assist (a limit drop, a deny tap and a stalk-hold speed pin),
 Set Speed Assist, a lead and forced decel. publish() builds the real messages, so a write to a field the schema doesn't
 have (plannerd died on 2026-12-11 writing the deprecated longitudinalPlan.accelBoost) fails here.
 """
@@ -135,8 +135,9 @@ def test_planner_runs_and_publishes(prefix, setup, personality):
   for i in range(int(28. / DT_MDL)):
     t = i * DT_MDL
     enabled = t > 0.5  # disengaged first, then engaged, as at the start of a drive
-    # stalk-down taps: one right after the limit drop (deny), one later while a lead holds the truck below the limit (keep speed); then the wheel + (undeny)
-    for tap_t, button in ((6., ButtonType.decelCruise), (18., ButtonType.decelCruise), (23., ButtonType.accelCruise)):
+    # a stalk-down tap right after the limit drop (deny), a full stalk-down hold later while a lead holds the truck below the
+    # limit (pin that speed), then the wheel + (undeny)
+    for tap_t, button in ((6., ButtonType.decelCruise), (18., ButtonType.setCruise), (23., ButtonType.accelCruise)):
       if abs(t - tap_t) < DT_MDL / 2:
         toggle ^= 1 << int(button)
     planner.sla.update_buttons(toggle)

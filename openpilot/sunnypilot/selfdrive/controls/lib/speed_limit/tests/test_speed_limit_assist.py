@@ -511,41 +511,89 @@ class TestSpeedLimitDenyRivian(OpenpilotTestCase):
     assert not self.sla.speed_limit_denied
     assert self.sla.output_v_target == SPEED_LIMITS['city']
 
-  def test_tap_above_limit_keeps_current_speed(self):
-    # the camera missed a higher sign: the driver throttles up to 47 mph in a held 35 and taps the stalk down
-    v_driver = 47 * CV.MPH_TO_MS
-    self._drive_at(SPEED_LIMITS['city'])
-    self._step(SPEED_LIMITS['city'], frames=int((DENY_WINDOW + 1) / DT_MDL))
-    self._step(SPEED_LIMITS['city'], frames=5, v_ego=v_driver)
-    self._tap(ButtonType.decelCruise)
+  # Pin: a full stalk-down hold (setCruise) pins the current speed; a stalk-down tap clears it
+
+  def _pin_at(self, limit, v_driver):
+    self._drive_at(limit)
+    self._step(limit, frames=int((DENY_WINDOW + 1) / DT_MDL), v_ego=v_driver)
+    self._tap(ButtonType.setCruise)
+    self._step(limit, v_ego=v_driver)
+
+  def test_pin_above_a_stuck_limit(self):
+    # leaving town onto an unmapped road: the town's 35 is held, the driver throttles to 65 and pins it
+    v_driver = SPEED_LIMITS['highway']
+    self._pin_at(SPEED_LIMITS['city'], v_driver)
     self._step(SPEED_LIMITS['city'], frames=int(60 / DT_MDL), v_ego=v_driver)
-    assert self.sla.speed_kept
+    assert self.sla.speed_kept and self.sla.pin_overrides
     assert abs(self.sla.output_v_target - v_driver) < 0.01
-    assert not self.sla.speed_limit_denied
-    assert self.sla.held_limit == 0.  # the sign still shows the posted limit
 
-  def test_kept_speed_ends_on_next_posted_limit(self):
+  def test_pin_below_a_limit_that_is_too_high(self):
+    # the map says 65 on a road that's really 35: pin 35
+    v_driver = SPEED_LIMITS['city']
+    self._pin_at(SPEED_LIMITS['highway'], v_driver)
+    assert abs(self.sla.output_v_target - v_driver) < 0.01
+
+  def test_pin_caps_a_higher_next_limit(self):
+    v_pin = 47 * CV.MPH_TO_MS
+    self._pin_at(SPEED_LIMITS['city'], v_pin)
+    self._step(SPEED_LIMITS['highway'], v_ego=v_pin)
+    assert self.sla.speed_kept and not self.sla.pin_overrides
+    assert abs(self.sla.output_v_target - v_pin) < 0.01
+
+  def test_pin_lets_a_lower_next_limit_slow_the_truck(self):
+    v_pin = SPEED_LIMITS['highway']
+    self._pin_at(SPEED_LIMITS['city'], v_pin)
+    self._step(SPEED_LIMITS['residential'], v_ego=v_pin)
+    assert self.sla.speed_limit_pending  # the usual grace first
+    assert abs(self.sla.output_v_target - v_pin) < 0.01
+    self._step(SPEED_LIMITS['residential'], frames=int((DROP_GRACE_PERIOD + 0.5) / DT_MDL), v_ego=v_pin)
+    assert self.sla.output_v_target == SPEED_LIMITS['residential']
+    # back to the old limit later: the pin still caps it, it doesn't replace it again
+    self._step(SPEED_LIMITS['city'], v_ego=SPEED_LIMITS['residential'])
+    assert self.sla.output_v_target == SPEED_LIMITS['city']
+
+  def test_tap_clears_the_pin(self):
+    v_driver = SPEED_LIMITS['highway']
+    self._pin_at(SPEED_LIMITS['city'], v_driver)
+    self._tap(ButtonType.decelCruise)
+    self._step(SPEED_LIMITS['city'], v_ego=v_driver)
+    assert not self.sla.speed_kept
+    assert self.sla.output_v_target == SPEED_LIMITS['city']
+
+  def test_tap_without_a_pin_keeps_nothing(self):
     v_driver = 47 * CV.MPH_TO_MS
     self._drive_at(SPEED_LIMITS['city'])
     self._step(SPEED_LIMITS['city'], frames=int((DENY_WINDOW + 1) / DT_MDL), v_ego=v_driver)
     self._tap(ButtonType.decelCruise)
     self._step(SPEED_LIMITS['city'], v_ego=v_driver)
+    assert not self.sla.speed_kept
+    assert self.sla.output_v_target == SPEED_LIMITS['city']
+
+  def test_pin_clears_on_disengage(self):
+    v_driver = SPEED_LIMITS['highway']
+    self._pin_at(SPEED_LIMITS['city'], v_driver)
     assert self.sla.speed_kept
-
-    self._step(SPEED_LIMITS['highway'], v_ego=v_driver)
+    self.sla.update(False, False, v_driver, 0, SPEED_LIMITS['freeway'], SPEED_LIMITS['city'], SPEED_LIMITS['city'], True, 0,
+                    self.events_sp)
     assert not self.sla.speed_kept
-    assert self.sla.output_v_target == SPEED_LIMITS['highway']
 
-  def test_kept_speed_lower_next_limit_still_gets_grace(self):
-    v_driver = 47 * CV.MPH_TO_MS
+  def test_pin_below_min_speed_does_nothing(self):
+    self._pin_at(SPEED_LIMITS['city'], 10 * CV.MPH_TO_MS)
+    assert not self.sla.speed_kept
+
+  def test_pin_event_once(self):
+    v_driver = SPEED_LIMITS['highway']
     self._drive_at(SPEED_LIMITS['city'])
     self._step(SPEED_LIMITS['city'], frames=int((DENY_WINDOW + 1) / DT_MDL), v_ego=v_driver)
-    self._tap(ButtonType.decelCruise)
-    self._step(SPEED_LIMITS['city'], v_ego=v_driver)
-    self._step(SPEED_LIMITS['residential'], v_ego=v_driver)
-    assert not self.sla.speed_kept
-    assert self.sla.speed_limit_pending
-    assert abs(self.sla.output_v_target - v_driver) < 0.01  # the drop from the kept speed waits out its grace
+    self._tap(ButtonType.setCruise)
+    names = self._step_events(SPEED_LIMITS['city'], v_ego=v_driver)
+    assert EventNameSP.speedLimitSpeedKept in names
+    assert EventNameSP.speedLimitActive not in names
+    names = self._step_events(SPEED_LIMITS['city'], v_ego=v_driver)
+    assert EventNameSP.speedLimitSpeedKept not in names
+    self._tap(ButtonType.decelCruise)  # cleared: back to the limit, announced
+    names = self._step_events(SPEED_LIMITS['city'], v_ego=v_driver)
+    assert EventNameSP.speedLimitActive in names
 
   def test_tap_at_limit_keeps_nothing(self):
     self._drive_at(SPEED_LIMITS['city'])
@@ -555,24 +603,6 @@ class TestSpeedLimitDenyRivian(OpenpilotTestCase):
     self._step(SPEED_LIMITS['city'], v_ego=SPEED_LIMITS['city'] + 0.3)
     assert not self.sla.speed_kept
     assert self.sla.output_v_target == SPEED_LIMITS['city']
-
-  def test_brake_reengage_tap_keeps_lower_speed(self):
-    # the driver brakes to 25 mph in a 35 (ACC drops), taps down to re-engage, then taps again to stay at 25
-    v_driver = 25 * CV.MPH_TO_MS
-    self._drive_at(SPEED_LIMITS['city'])
-    for _ in range(int(3 / DT_MDL)):
-      self.sla.update(False, False, v_driver, 0, SPEED_LIMITS['freeway'], SPEED_LIMITS['city'], SPEED_LIMITS['city'], True, 0,
-                      self.events_sp)
-    self._step(SPEED_LIMITS['city'], frames=int(2 / DT_MDL), v_ego=v_driver)  # re-engaged: heading back to the limit
-    assert self.sla.output_v_target == SPEED_LIMITS['city']
-    self._tap(ButtonType.decelCruise)
-    self._step(SPEED_LIMITS['city'], frames=int(60 / DT_MDL), v_ego=v_driver)
-    assert self.sla.speed_kept
-    assert abs(self.sla.output_v_target - v_driver) < 0.01
-
-    self._step(SPEED_LIMITS['highway'], v_ego=v_driver)  # the next sign ends it
-    assert not self.sla.speed_kept
-    assert self.sla.output_v_target == SPEED_LIMITS['highway']
 
   def test_tap_below_min_speed_keeps_nothing(self):
     v_driver = 10 * CV.MPH_TO_MS  # under LIMIT_MIN_SPEED
@@ -590,28 +620,6 @@ class TestSpeedLimitDenyRivian(OpenpilotTestCase):
     self._step(SPEED_LIMITS['city'], v_ego=SPEED_LIMITS['highway'])
     assert self.sla.speed_limit_denied
     assert not self.sla.speed_kept
-
-  def test_kept_speed_clears_on_disengage(self):
-    v_driver = 47 * CV.MPH_TO_MS
-    self._drive_at(SPEED_LIMITS['city'])
-    self._step(SPEED_LIMITS['city'], frames=int((DENY_WINDOW + 1) / DT_MDL), v_ego=v_driver)
-    self._tap(ButtonType.decelCruise)
-    self._step(SPEED_LIMITS['city'], v_ego=v_driver)
-    assert self.sla.speed_kept
-    self.sla.update(False, False, v_driver, 0, SPEED_LIMITS['freeway'], SPEED_LIMITS['city'], SPEED_LIMITS['city'], True, 0,
-                    self.events_sp)
-    assert not self.sla.speed_kept
-
-  def test_kept_speed_event_once(self):
-    v_driver = 47 * CV.MPH_TO_MS
-    self._drive_at(SPEED_LIMITS['city'])
-    self._step(SPEED_LIMITS['city'], frames=int((DENY_WINDOW + 1) / DT_MDL), v_ego=v_driver)
-    self._tap(ButtonType.decelCruise)
-    names = self._step_events(SPEED_LIMITS['city'], v_ego=v_driver)
-    assert EventNameSP.speedLimitSpeedKept in names
-    assert EventNameSP.speedLimitActive not in names  # not announced as a speed limit
-    names = self._step_events(SPEED_LIMITS['city'], v_ego=v_driver)
-    assert EventNameSP.speedLimitSpeedKept not in names
 
   def test_events(self):
     self._drive_at(SPEED_LIMITS['highway'])
