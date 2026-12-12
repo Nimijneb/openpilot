@@ -11,6 +11,7 @@ from openpilot.selfdrive.ui.layouts.settings.common import restart_needed_callba
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.widgets.ssh_key import SshKeyFetcher
 from openpilot.selfdrive.ui.mici.widgets.rivian_login import RivianLoginButtonMici
+from openpilot.selfdrive.ui.mici.layouts.settings.riview import RiViewPageMici
 
 
 class AlphaLongConfirmPage(NavScroller):
@@ -100,11 +101,14 @@ class DeveloperLayoutMici(NavScroller):
 
     # lets the opview app on the local network show the road camera and driving display;
     # takes effect the next time the car is turned on
-    # (left out on a prebuilt whose params library does not know the setting yet)
+    # (left out on a prebuilt whose params library does not know the setting yet, and RiView with it)
     try:
       self._opview_toggle = BigParamControl("opview streaming", "OpviewEnabled")
     except UnknownKeyName:
       self._opview_toggle = None
+    self._riview_btn = BigButton("riview on\nyour phone", "scan to open", gui_app.texture("icons_mici/settings/device/phone.png", 85, 64))
+    self._riview_btn.set_click_callback(lambda: gui_app.push_widget(RiViewPageMici()))
+    self._riview_btn.set_visible(lambda: self._opview_toggle is not None and ui_state.params.get_bool("OpviewEnabled"))
 
     self._rivian_login = RivianLoginButtonMici()
 
@@ -120,7 +124,7 @@ class DeveloperLayoutMici(NavScroller):
       self._debug_mode_toggle,
       self._navigation_toggle,
       self._rivian_login,
-    ] + ([self._opview_toggle] if self._opview_toggle is not None else []))
+    ] + ([self._opview_toggle, self._riview_btn] if self._opview_toggle is not None else []))
 
     # Toggle lists
     self._refresh_toggles = (

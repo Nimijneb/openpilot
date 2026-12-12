@@ -84,6 +84,13 @@ def opview(started: bool, params: Params, CP: car.CarParams) -> bool:
     # a prebuilt whose params library predates this setting: leave streaming off rather than stop the manager
     return False
 
+def riview_web(started: bool, params: Params, CP: car.CarParams) -> bool:
+  # the RiView web app is served on and offroad, so a phone can open it before the drive
+  try:
+    return params.get_bool("OpviewEnabled")
+  except UnknownKeyName:
+    return False
+
 def use_copyparty(started, params, CP: car.CarParams) -> bool:
   return bool(params.get_bool("EnableCopyparty"))
 
@@ -174,6 +181,7 @@ procs = [
 
   # debug procs
   PythonProcess("webrtcd", "openpilot.system.webrtc.webrtcd", or_(or_(livestream, notcar), opview)),
+  PythonProcess("opview_web", "openpilot.system.webrtc.opview_web", riview_web),
   PythonProcess("joystick", "openpilot.tools.joystick.joystick_control", and_(joystick, iscar)),
 
   # sunnylink <3
