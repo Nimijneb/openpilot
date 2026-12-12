@@ -14,7 +14,7 @@ from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc, LongitudinalPlanSource
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import T_IDXS as T_IDXS_MPC
-from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N, get_accel_from_plan, should_stop
+from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N, get_accel_from_plan, should_stop, smooth_value
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
 from openpilot.common.swaglog import cloudlog
 
@@ -60,8 +60,10 @@ def limit_accel_in_turns(v_ego, angle_steers, CP):
 
 
 def get_cruise_accel(v_cruise, v_ego, a_cruise_prev, a_target_prev, dt, max_accel=ACCEL_MAX, min_accel=A_CRUISE_MIN):
-  # upstream #39589: no 1 s smoothing on the speed error; v_ego is the planner's predicted speed (v_desired_filter)
-  target_accel = v_cruise - v_ego
+  # fork: keeps the 1 s smoothing on the measured speed error. Upstream #39589 drops the smoothing and uses the planner's
+  # predicted speed, but that changes the eases and floors our cruise ramp is tested on and ran further past the set speed in
+  # simulation, so it is not taken.
+  target_accel = smooth_value(v_cruise - v_ego, a_cruise_prev, tau=1.0, dt=dt)
   j_cruise = np.interp(v_ego, J_CRUISE_BP, J_CRUISE_VALS)
   # the smoothed target lags, and easing off is jerk limited, so it used to taper late and run 1 to 2.6 mph past the set speed.
   # Speeding up, it now stays under the accel it can still ease off from at the jerk limit by the time it reaches the set speed,
@@ -205,7 +207,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
         min_accel = A_CRUISE_MIN_SPEED_CAP
     if force_decel:
       min_accel = A_FORCE_DECEL_MIN
-    self.a_cruise = get_cruise_accel(v_cruise, self.v_desired_filter.x, self.a_cruise, prev_output_a_target, self.dt, max_accel, min_accel)
+    self.a_cruise = get_cruise_accel(v_cruise, v_ego, self.a_cruise, prev_output_a_target, self.dt, max_accel, min_accel)
     cruise_should_stop = should_stop(v_ego, self.a_cruise)
 
     candidates = [(output_a_target_mpc, self.mpc.source, output_should_stop_mpc),
