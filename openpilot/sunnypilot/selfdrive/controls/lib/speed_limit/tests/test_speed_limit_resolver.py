@@ -10,6 +10,7 @@ import time
 from openpilot.common.parameterized import parameterized
 
 from openpilot.cereal import custom
+from openpilot.common.constants import CV
 from openpilot.common.realtime import DT_MDL
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit import LIMIT_MAX_MAP_DATA_AGE, LIMIT_APPROACH_LAG, \
   LIMIT_APPROACH_DECEL, LIMIT_APPROACH_MARGIN
@@ -220,6 +221,92 @@ class TestSpeedLimitAhead(OpenpilotTestCase):
   def test_higher_limit_ahead_waits_for_the_sign(self, mocker):
     self.resolver.update(15.6, self._sm(mocker, 15.6, 29., 10.))
     assert self.resolver.speed_limit == 15.6 and self.resolver.distance == 0.
+
+
+class TestCameraOverMap(OpenpilotTestCase):
+  """On a Rivian with "map data first", a sign the camera has just read that is lower than the map's limit wins."""
+
+  def setup_method(self):
+    self.resolver = self._resolver(camera_over_map=True)
+
+  def _resolver(self, **kwargs):
+    resolver = SpeedLimitResolver(**kwargs)
+    resolver.policy = Policy.map_data_priority
+    resolver.offset_type = 0
+    resolver.update_params = lambda: None
+    return resolver
+
+  def _drive(self, mocker, camera, map_limit, seconds=DT_MDL, resolver=None):
+    """Runs the resolver with these limits in mph (0 is none) and returns the limit it resolved, in mph."""
+    resolver = resolver or self.resolver
+    values = {
+      'carStateSP': create_mock({'speedLimit': camera * CV.MPH_TO_MS}, mocker),
+      'liveMapDataSP': create_mock({
+        'speedLimit': map_limit * CV.MPH_TO_MS, 'speedLimitValid': map_limit > 0,
+        'speedLimitAhead': 0., 'speedLimitAheadValid': False, 'speedLimitAheadDistance': 0.,
+      }, mocker),
+      'gpsLocation': create_mock({}, mocker),
+    }
+    sm = mocker.MagicMock()
+    sm.__getitem__.side_effect = lambda key: values[key]
+    for _ in range(max(1, round(seconds / DT_MDL))):
+      sm.recv_time = {'gpsLocation': time.monotonic()}
+      resolver.update(30., sm)
+    return round(resolver.speed_limit * CV.MS_TO_MPH)
+
+  def test_zone_sign_read_during_a_map_gap_survives_the_map_returning(self, mocker):
+    # the southbound entry on the 12-12 drive
+    assert self._drive(mocker, 75, 75, 60.) == 75
+    assert self._drive(mocker, 75, 0, 1.) == 75
+    assert self._drive(mocker, 65, 0, 3.) == 65
+    assert self._drive(mocker, 65, 75) == 65
+    assert self.resolver.source == SpeedLimitSource.car
+
+  def test_holds_for_the_whole_zone(self, mocker):
+    self._drive(mocker, 75, 75, 60.)
+    assert self._drive(mocker, 65, 75, 600.) == 65  # far longer than a sign stays fresh
+    assert self._drive(mocker, 65, 0, 10.) == 65
+    assert self._drive(mocker, 65, 75) == 65
+
+  def test_the_next_sign_ends_it(self, mocker):
+    self._drive(mocker, 65, 75)
+    assert self._drive(mocker, 75, 75) == 75
+    assert self.resolver.source == SpeedLimitSource.map
+
+  def test_a_brief_wrong_map_match_does_not_end_it(self, mocker):
+    self._drive(mocker, 65, 75, 60.)
+    assert self._drive(mocker, 65, 45, 1.) == 45  # a lower map limit still applies
+    assert self._drive(mocker, 65, 75) == 65
+
+  def test_a_lasting_new_map_limit_ends_it(self, mocker):
+    self._drive(mocker, 65, 75, 60.)
+    assert self._drive(mocker, 65, 70, 4.) == 65
+    assert self._drive(mocker, 65, 70, 2.) == 70
+
+  def test_a_map_gap_restarts_the_count(self, mocker):
+    self._drive(mocker, 65, 75, 60.)
+    for _ in range(3):
+      assert self._drive(mocker, 65, 70, 3.) == 65
+      assert self._drive(mocker, 65, 0, 1.) == 65
+
+  def test_a_sign_far_under_the_map_is_ignored(self, mocker):
+    self._drive(mocker, 75, 75)
+    assert self._drive(mocker, 45, 75) == 75
+
+  def test_a_twenty_mph_drop_is_taken(self, mocker):
+    self._drive(mocker, 75, 75)
+    assert self._drive(mocker, 55, 75) == 55
+
+  def test_a_stale_held_sign_does_not_override(self, mocker):
+    self._drive(mocker, 65, 0, 31.)
+    assert self._drive(mocker, 65, 75) == 75
+
+  def test_never_raises_the_limit(self, mocker):
+    assert self._drive(mocker, 75, 65) == 65
+
+  def test_off_unless_asked_for(self, mocker):
+    resolver = self._resolver()
+    assert self._drive(mocker, 65, 75, resolver=resolver) == 75
 
 
 def approach_speed_distance(v_target, v_ego):

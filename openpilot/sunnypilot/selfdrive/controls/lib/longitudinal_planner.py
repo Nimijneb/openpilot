@@ -39,9 +39,9 @@ class LongitudinalPlannerSP:
     self.CP = CP
     self.CP_SP = CP_SP
     self.events_sp = EventsSP()
-    self.resolver = SpeedLimitResolver()
     self.scc = SmartCruiseControl()
-    self.resolver = SpeedLimitResolver()
+    # a Rivian's "car" limit is a sign its camera read, which may be newer than the map
+    self.resolver = SpeedLimitResolver(camera_over_map=CP.brand == 'rivian')
     self.sla = SpeedLimitAssist(CP, CP_SP)
     self.generation = int(model_bundle.generation) if (model_bundle := get_active_bundle()) else None
     self.source = LongitudinalPlanSource.cruise
