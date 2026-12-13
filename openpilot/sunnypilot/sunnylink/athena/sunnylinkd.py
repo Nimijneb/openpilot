@@ -8,6 +8,7 @@ See the LICENSE.md file in the root directory for more details.
 from __future__ import annotations
 
 import base64
+import binascii
 import errno
 import gzip
 import json
@@ -40,6 +41,12 @@ SUNNYLINK_ATHENA_HOST = os.getenv('SUNNYLINK_ATHENA_HOST', 'wss://athena.sunnyli
 # upstream's rpc dispatcher rejects any param without a validator (#39190)
 PARAM_KEY = regex(r'[A-Za-z0-9_]+')
 BASE64 = regex(r'[A-Za-z0-9+/]*={0,2}')
+# saveParams values: checked one by one in saveParams, so a single bad value can't make the whole save fail.
+# sunnylink sends OsmLocationTitle as plain text ("United States"), which BASE64 rejected along with the whole call.
+def PARAM_VALUE(v) -> bool:
+  return isinstance(v, str) and len(v) <= 1_000_000
+
+
 # startLocalProxy sends the sunnylink token to this uri: only sunnypilot/sunnylink hosts (ssh.sunnypilot.ai)
 SUNNYLINK_PROXY_URI = regex(r'wss://([a-z0-9-]+\.)*(sunnypilot|sunnylink)\.ai(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?')
 HANDLER_THREADS = int(os.getenv('HANDLER_THREADS', "4"))
@@ -240,7 +247,7 @@ def getParams(params_keys: list[str], compression: bool = False) -> str | dict[s
     raise
 
 
-@dispatcher.add_method(params_to_update=dict_of(PARAM_KEY, BASE64), compression=boolean)
+@dispatcher.add_method(params_to_update=dict_of(PARAM_KEY, PARAM_VALUE), compression=boolean)
 def saveParams(params_to_update: dict[str, str], compression: bool = False) -> None:
   for key, value in params_to_update.items():
     # disallow modifications to blocked parameters
@@ -250,6 +257,8 @@ def saveParams(params_to_update: dict[str, str], compression: bool = False) -> N
 
     try:
       save_param_from_base64_encoded_string(key, value, compression)
+    except (binascii.Error, UnicodeDecodeError) as e:
+      _save_plain_text_param(key, value, compression, e)
     except Exception as e:
       cloudlog.error(f"sunnylinkd.saveParams.exception {e}")
 
@@ -259,6 +268,18 @@ def saveParams(params_to_update: dict[str, str], compression: bool = False) -> N
     params.put("ParamsVersion", str(current + 1), block=True)
   except Exception:
     pass
+
+
+def _save_plain_text_param(key: str, value: str, compression: bool, error: Exception) -> None:
+  """A value that isn't base64: kept as sent for a text param (sunnylink sends some titles unencoded), else skipped."""
+  try:
+    if not compression and params.get_type(key) == ParamKeyType.STRING:
+      params.put(key, value, block=True)
+      cloudlog.warning(f"sunnylinkd.saveParams.plain_text: '{key}' wasn't base64, saved as sent")
+      return
+  except Exception as e:
+    error = e
+  cloudlog.error(f"sunnylinkd.saveParams.exception {key}: {error}")
 
 
 def startLocalProxy(global_end_event: threading.Event, remote_ws_uri: str, local_port: int) -> dict[str, int]:
