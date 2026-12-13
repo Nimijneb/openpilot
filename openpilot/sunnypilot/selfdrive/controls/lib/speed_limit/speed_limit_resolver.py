@@ -24,6 +24,13 @@ CAR_LIMIT_STALE_TIME = 30.  # s
 # Assist has it in hand when the slow-down starts. Until the curve reaches the current speed, the ceiling it gives is
 # still above it, so handing it on early changes nothing about the speed.
 LIMIT_AHEAD_HANDOFF_MARGIN = 1.
+# Fork: with camera_over_map (Rivian, "map data first"), a sign the camera has just read that is lower than the map's limit
+# wins over the map, e.g. a construction zone the map doesn't know about (12-12 drive: camera 65, map 75). It holds until
+# the camera reads another value, or the map posts a different limit for CAMERA_OVERRIDE_MAP_CHANGE_TIME, long enough to
+# ride out a brief match to the wrong road. A sign further under the map than CAMERA_OVER_MAP_MAX_DROP is ignored: it is
+# more likely a ramp or side-road sign.
+CAMERA_OVER_MAP_MAX_DROP = 20. * CV.MPH_TO_MS
+CAMERA_OVERRIDE_MAP_CHANGE_TIME = 5.  # s
 ALL_SOURCES = tuple(SpeedLimitSource.schema.enumerants.values())
 
 
@@ -39,9 +46,13 @@ class SpeedLimitResolver:
   source: custom.LongitudinalPlanSP.SpeedLimit.Source
   speed_limit_offset: float
 
-  def __init__(self):
+  def __init__(self, camera_over_map: bool = False):
     self.params = Params()
     self.frame = -1
+    self.camera_over_map = camera_over_map
+    self._override_limit = 0.  # the camera limit overriding the map, 0 if none
+    self._overridden_map_limit = 0.  # the map limit it was lower than
+    self._map_changed_frames = 0  # frames in a row the map has posted some other limit
 
     self._gps_location_service = get_gps_location_service(self.params)
     self.limit_solutions = {}  # Store for speed limit solutions from different sources
@@ -226,12 +237,40 @@ class SpeedLimitResolver:
 
     return SpeedLimitSource.none
 
+  def _camera_overrides_map(self) -> bool:
+    """Whether a lower camera sign replaces the map's limit this frame (see CAMERA_OVER_MAP_MAX_DROP). A map limit
+    lower than the camera's still applies, so this never makes the car faster than "map data first" would."""
+    if not self.camera_over_map or Policy(self.policy) != Policy.map_data_priority:
+      self._override_limit = 0.
+      return False
+
+    car_limit = self.limit_solutions[SpeedLimitSource.car]
+    map_limit = self.limit_solutions[SpeedLimitSource.map]
+
+    if self._override_limit:
+      # no map limit at all is a gap in the lookup, not a change
+      map_changed = map_limit > 0. and abs(map_limit - self._overridden_map_limit) > 0.1
+      self._map_changed_frames = self._map_changed_frames + 1 if map_changed else 0
+      if abs(car_limit - self._override_limit) > 0.1 or self._map_changed_frames * DT_MDL >= CAMERA_OVERRIDE_MAP_CHANGE_TIME:
+        self._override_limit = 0.
+
+    if not self._override_limit:
+      # only a fresh sign can start one: the car holds the last sign long after passing it
+      is_fresh = (self.frame - self._car_limit_frame) * DT_MDL <= CAR_LIMIT_STALE_TIME
+      if is_fresh and 0. < car_limit < map_limit - 0.1 and map_limit - car_limit <= CAMERA_OVER_MAP_MAX_DROP + 0.1:
+        self._override_limit, self._overridden_map_limit = car_limit, map_limit
+        self._map_changed_frames = 0
+
+    return self._override_limit > 0. and (map_limit <= 0. or self._override_limit < map_limit)
+
   def _resolve_limit_sources(self, sm: messaging.SubMaster) -> tuple[float, float, custom.LongitudinalPlanSP.SpeedLimit.Source]:
     """Get limit solutions from each data source"""
     self._get_from_car_state(sm)
     self._get_from_map_data(sm)
 
     source = self._get_source_solution_according_to_policy()
+    if self._camera_overrides_map():
+      source = SpeedLimitSource.car
     speed_limit = self.limit_solutions[source] if source else 0.
     distance = self.distance_solutions[source] if source else 0.
 
