@@ -300,7 +300,7 @@ class TestRivianTsrSpeedLimit(unittest.TestCase):
     parsers = CarState.get_can_parsers(cp, sp)
     return cs, parsers, Bus.adas
 
-  def _frame(self, parsers, bus, limit, metric):
+  def _frame(self, parsers, bus, limit, metric, status=0):
     from opendbc.can import CANPacker
     from opendbc.car import Bus
     from opendbc.car.rivian.values import DBC
@@ -308,7 +308,7 @@ class TestRivianTsrSpeedLimit(unittest.TestCase):
     packer = CANPacker(DBC[CAR.RIVIAN_R1][Bus.pt])
     tsr = packer.make_can_msg('ACM_tsrCmd', 1, {
       'ACM_tsrSpdDisClsMain': limit,
-      'ACM_tsrStatus': 1,
+      'ACM_tsrStatus': status,  # 0 valid, as in frames recorded on a truck showing a sign
     })
     cluster = packer.make_can_msg('Cluster', 1, {
       'Cluster_Unit': 0 if metric else 1,
@@ -335,10 +335,12 @@ class TestRivianTsrSpeedLimit(unittest.TestCase):
     cs.update_ext(ret, ret_sp, parsers)
     self.assertAlmostEqual(ret_sp.speedLimit, 100 * CV.KPH_TO_MS, delta=0.01)
 
-  def _update(self, cs, parsers, gear=None):
+  def _update(self, cs, parsers, gear=None, steer=0., v_ego=15.):
     ret, ret_sp = structs.CarState(), structs.CarStateSP()
     if gear is not None:
       ret.gearShifter = gear
+    ret.steeringAngleDeg = steer
+    ret.vEgo = v_ego
     cs.update_ext(ret, ret_sp, parsers)
     return ret_sp.speedLimit
 
@@ -375,6 +377,57 @@ class TestRivianTsrSpeedLimit(unittest.TestCase):
     self._update(cs, parsers)
     self._frame(parsers, bus, 0, metric=False)
     self.assertEqual(self._update(cs, parsers, gear=structs.CarState.GearShifter.park), 0.)
+
+  def test_tsr_camera_failure_clears(self):
+    cs, parsers, bus = self._cs()
+    self._frame(parsers, bus, 55, metric=False)
+    self._update(cs, parsers)
+    self._frame(parsers, bus, 55, metric=False, status=1)
+    self.assertEqual(self._update(cs, parsers), 0.)
+
+  def test_tsr_turn_drops_held_sign(self):
+    """Turning onto another road (wheel past 90 degrees while moving) drops the limit held from the road before."""
+    from opendbc.car.common.conversions import Conversions as CV
+    cs, parsers, bus = self._cs()
+    self._frame(parsers, bus, 55, metric=False)
+    self._update(cs, parsers)
+    self._frame(parsers, bus, 0, metric=False)
+    self.assertAlmostEqual(self._update(cs, parsers, steer=60.), 55 * CV.MPH_TO_MS, delta=0.01)  # a bend, not a turn
+    self.assertEqual(self._update(cs, parsers, steer=-200.), 0.)
+    self.assertEqual(self._update(cs, parsers), 0.)
+
+  def test_tsr_wheel_turned_at_a_stop_keeps_sign(self):
+    from opendbc.car.common.conversions import Conversions as CV
+    cs, parsers, bus = self._cs()
+    self._frame(parsers, bus, 55, metric=False)
+    self._update(cs, parsers)
+    self.assertAlmostEqual(self._update(cs, parsers, steer=300., v_ego=0.), 55 * CV.MPH_TO_MS, delta=0.01)
+
+  def test_tsr_sign_still_shown_after_turn_stays_dropped(self):
+    """The dash may still show the previous road's sign through the turn: it doesn't come back until the reading
+    changes, and the same value read again after a blank is a new sign."""
+    from opendbc.car.common.conversions import Conversions as CV
+    cs, parsers, bus = self._cs()
+    self._frame(parsers, bus, 55, metric=False)
+    self._update(cs, parsers)
+    self.assertEqual(self._update(cs, parsers, steer=200.), 0.)
+    self.assertEqual(self._update(cs, parsers, steer=200.), 0.)
+    self.assertEqual(self._update(cs, parsers), 0.)
+    self._frame(parsers, bus, 0, metric=False)
+    self.assertEqual(self._update(cs, parsers), 0.)
+    self._frame(parsers, bus, 55, metric=False)
+    self.assertAlmostEqual(self._update(cs, parsers), 55 * CV.MPH_TO_MS, delta=0.01)
+
+  def test_tsr_new_sign_after_turn_applies(self):
+    from opendbc.car.common.conversions import Conversions as CV
+    cs, parsers, bus = self._cs()
+    self._frame(parsers, bus, 55, metric=False)
+    self._update(cs, parsers)
+    self._update(cs, parsers, steer=200.)
+    self._frame(parsers, bus, 30, metric=False)
+    self.assertAlmostEqual(self._update(cs, parsers, steer=150.), 30 * CV.MPH_TO_MS, delta=0.01)  # read mid-turn
+    self.assertAlmostEqual(self._update(cs, parsers, steer=120.), 30 * CV.MPH_TO_MS, delta=0.01)
+    self.assertAlmostEqual(self._update(cs, parsers), 30 * CV.MPH_TO_MS, delta=0.01)
 
 
 class TestRivianStockHarnessLongToggle(unittest.TestCase):

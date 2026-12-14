@@ -29,6 +29,14 @@ PIN_HOLD_FRAMES = 50
 # Ported from EVPilot (evpilotgo/openpilot f0be6dd).
 TSR_SPEED_MAX = 252
 TSR_SPEED_UNLIMITED = 253
+# ACM_tsrStatus: 0 valid, 1 failure, 2 temporarily unavailable. A held limit is dropped on a failure.
+TSR_STATUS_FAILURE = 1
+# A held limit is dropped when the wheel turns past this while moving faster than TSR_TURN_MIN_SPEED, as at a junction:
+# the truck is most likely on another road. In pmalekian's ~107 drives (AdventurePilot issue 23, Dec 13), of the turns
+# after a limit had been read that were followed by a sign, 195 of 275 had a different limit. Without this the stalk set
+# speed only acts as a fallback, so a higher limit held from the previous road would carry onto an unmapped side road.
+TSR_TURN_STEER_DEG = 90.
+TSR_TURN_MIN_SPEED = 2. * CV.MPH_TO_MS
 
 
 class CarStateExt:
@@ -46,6 +54,8 @@ class CarStateExt:
     self._lkas_pending = False
     self.acc_fault_recorder = AccFaultRecorder()
     self.tsr_speed_limit = 0.  # m/s, last posted limit from the truck's sign recognition (held between signs)
+    self._tsr_turn_dropped = 0  # the reading a turn dropped, ignored while the dash keeps showing it; 0 if none
+    self._tsr_turning = False
     # lazy openpilot import: opendbc must stay importable standalone (safety test suite)
     from openpilot.common.params import Params
 
@@ -224,16 +234,28 @@ class CarStateExt:
   def update_speed_limit(self, ret: structs.CarState, ret_sp: structs.CarStateSP, can_parsers: dict[StrEnum, CANParser]) -> None:
     """The truck's forward-camera TSR limit (0x370 ACM_tsrCmd on the adas bus) is the "car"/vision source for Speed
     Limit Assist. ACM_tsrSpdDisClsMain is the limit the cluster shows, in the cluster's units. The ACM shows a sign for
-    ~20 s and then sends 0, so the last limit is held until the next sign; it is cleared on 'unlimited' and in park."""
+    ~20 s and then sends 0, so the last limit is held until the next sign; it is cleared on 'unlimited', in park, on a
+    camera failure and on a turn (see TSR_TURN_STEER_DEG)."""
     if Bus.adas not in can_parsers:
       ret_sp.speedLimit = 0.
       return
     cp_adas = can_parsers[Bus.adas]
     value = int(cp_adas.vl["ACM_tsrCmd"]["ACM_tsrSpdDisClsMain"])
-    if 1 <= value <= TSR_SPEED_MAX:
+    failed = int(cp_adas.vl["ACM_tsrCmd"]["ACM_tsrStatus"]) == TSR_STATUS_FAILURE
+    turning = abs(ret.steeringAngleDeg) > TSR_TURN_STEER_DEG and ret.vEgo > TSR_TURN_MIN_SPEED
+    # Only the start of a turn drops anything: a sign read part way through it is the new road's. The dash can keep
+    # showing the previous road's sign for a while after the turn, so that reading stays dropped until it changes or blanks.
+    turn_started = turning and not self._tsr_turning
+    self._tsr_turning = turning
+    if value != self._tsr_turn_dropped:
+      self._tsr_turn_dropped = 0
+    if turn_started:
+      self._tsr_turn_dropped = value if 1 <= value <= TSR_SPEED_MAX else 0
+      self.tsr_speed_limit = 0.
+    elif 1 <= value <= TSR_SPEED_MAX and not failed and value != self._tsr_turn_dropped:
       metric = cp_adas.vl["Cluster"]["Cluster_Unit"] == 0
       self.tsr_speed_limit = value * (CV.KPH_TO_MS if metric else CV.MPH_TO_MS)
-    elif value == TSR_SPEED_UNLIMITED or ret.gearShifter == structs.CarState.GearShifter.park:
+    elif value == TSR_SPEED_UNLIMITED or ret.gearShifter == structs.CarState.GearShifter.park or failed:
       self.tsr_speed_limit = 0.
     ret_sp.speedLimit = self.tsr_speed_limit
 
