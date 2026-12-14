@@ -32,9 +32,14 @@ LIMIT_AHEAD_HANDOFF_MARGIN = 1.
 CAMERA_OVER_MAP_MAX_DROP = 20. * CV.MPH_TO_MS
 CAMERA_OVERRIDE_MAP_CHANGE_TIME = 5.  # s
 # Fork: the lowest limit a Rivian takes from the map or the camera, anything lower is treated as no limit. The map once
-# handed on 4 mph on a 45 road and Speed Limit Assist brought the truck to a stop (12-13 drive). 15 itself is kept; the
-# margin absorbs unit rounding.
-RIVIAN_MIN_LIMIT = 15. * CV.MPH_TO_MS - 0.1
+# handed on 4 mph on a 45 road and Speed Limit Assist brought the truck to a stop (12-13 drive). 5 mph (8 km/h) is low
+# enough to keep real 10 mph signs; 5 itself is kept, and the margin absorbs unit rounding.
+RIVIAN_MIN_LIMIT = 5. * CV.MPH_TO_MS - 0.1
+# Fork (from GeoventurePilot): a Rivian camera reading under this fraction of the posted map limit is ignored, e.g. a sign
+# for a parking lot or side road. Exactly half still counts. It stays ignored until the camera reads something else or
+# the map agrees with it. Only the map is compared with, never an earlier camera reading, so an unmapped road still
+# takes every sign. A sign already overriding the map is left to CAMERA_OVERRIDE_MAP_CHANGE_TIME.
+RIVIAN_ADVISORY_RATIO = 0.5
 ALL_SOURCES = tuple(SpeedLimitSource.schema.enumerants.values())
 
 
@@ -50,11 +55,14 @@ class SpeedLimitResolver:
   source: custom.LongitudinalPlanSP.SpeedLimit.Source
   speed_limit_offset: float
 
-  def __init__(self, camera_over_map: bool = False, min_limit: float = 0.):
+  def __init__(self, camera_over_map: bool = False, min_limit: float = 0., advisory_ratio: float = 0.):
     self.params = Params()
     self.frame = -1
     self.camera_over_map = camera_over_map
     self.min_limit = min_limit  # m/s, limits below this are ignored
+    self.advisory_ratio = advisory_ratio  # camera readings below this fraction of the map limit are ignored, 0 = off
+    self._posted_map_limit = 0.  # the map's limit where the car is now, not one ahead
+    self._ignored_car_limit = 0.  # the camera reading being ignored as too far under the map, 0 if none
     self._override_limit = 0.  # the camera limit overriding the map, 0 if none
     self._overridden_map_limit = 0.  # the map limit it was lower than
     self._map_changed_frames = 0  # frames in a row the map has posted some other limit
@@ -148,9 +156,23 @@ class SpeedLimitResolver:
     """The limit, or 0 (none) if it is too low to believe."""
     return limit if limit >= self.min_limit else 0.
 
+  def _is_far_under_map(self, car_limit: float) -> bool:
+    """Whether the camera's reading is to be ignored (see RIVIAN_ADVISORY_RATIO)."""
+    map_limit = self._posted_map_limit
+    unit = CV.KPH_TO_MS if self.is_metric else CV.MPH_TO_MS
+    map_agrees = map_limit > 0. and abs(map_limit - car_limit) < unit
+    if car_limit <= 0. or map_agrees or abs(car_limit - self._override_limit) < 0.1:
+      self._ignored_car_limit = 0.
+    elif car_limit < self.advisory_ratio * map_limit - 0.01:
+      self._ignored_car_limit = car_limit
+    elif abs(car_limit - self._ignored_car_limit) > 0.1:
+      self._ignored_car_limit = 0.
+    return self._ignored_car_limit > 0.
+
   def _get_from_car_state(self, sm: messaging.SubMaster) -> None:
     self._reset_limit_sources(SpeedLimitSource.car)
-    self.limit_solutions[SpeedLimitSource.car] = self._usable(sm['carStateSP'].speedLimit)
+    car_limit = self._usable(sm['carStateSP'].speedLimit)
+    self.limit_solutions[SpeedLimitSource.car] = 0. if self._is_far_under_map(car_limit) else car_limit
     if abs(self.limit_solutions[SpeedLimitSource.car] - self._car_limit) > 0.01:
       self._car_limit = self.limit_solutions[SpeedLimitSource.car]
       self._car_limit_frame = self.frame
@@ -158,6 +180,7 @@ class SpeedLimitResolver:
 
   def _get_from_map_data(self, sm: messaging.SubMaster) -> None:
     self._reset_limit_sources(SpeedLimitSource.map)
+    self._posted_map_limit = 0.
     self._process_map_data(sm)
 
   def _gps_fix_age(self, sm: messaging.SubMaster) -> float:
@@ -180,6 +203,7 @@ class SpeedLimitResolver:
     speed_limit = self._usable(map_data.speedLimit) if map_data.speedLimitValid else 0.
     next_speed_limit = self._usable(map_data.speedLimitAhead) if map_data.speedLimitAheadValid else 0.
 
+    self._posted_map_limit = speed_limit
     self._calculate_map_data_limits(sm, speed_limit, next_speed_limit, gps_fix_age)
 
   def _final_limit(self, limit: float) -> float:
@@ -274,8 +298,8 @@ class SpeedLimitResolver:
 
   def _resolve_limit_sources(self, sm: messaging.SubMaster) -> tuple[float, float, custom.LongitudinalPlanSP.SpeedLimit.Source]:
     """Get limit solutions from each data source"""
-    self._get_from_car_state(sm)
     self._get_from_map_data(sm)
+    self._get_from_car_state(sm)  # after the map: the camera's reading is compared with it
 
     source = self._get_source_solution_according_to_policy()
     if self._camera_overrides_map():

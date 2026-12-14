@@ -16,7 +16,7 @@ from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit import LIMIT_MAX_MA
   LIMIT_APPROACH_DECEL, LIMIT_APPROACH_MARGIN
 
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_resolver import SpeedLimitResolver, ALL_SOURCES, \
-  RIVIAN_MIN_LIMIT
+  RIVIAN_MIN_LIMIT, CAMERA_OVERRIDE_MAP_CHANGE_TIME, RIVIAN_ADVISORY_RATIO
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.common import Policy
 from openpilot.common.test import OpenpilotTestCase
 
@@ -311,7 +311,7 @@ class TestCameraOverMap(OpenpilotTestCase):
 
 
 class TestMinLimit(OpenpilotTestCase):
-  """On a Rivian, a map or camera limit under 15 mph is treated as no limit."""
+  """On a Rivian, a map or camera limit under 5 mph is treated as no limit."""
 
   def setup_method(self):
     self.resolver = SpeedLimitResolver(camera_over_map=True, min_limit=RIVIAN_MIN_LIMIT)
@@ -345,11 +345,12 @@ class TestMinLimit(OpenpilotTestCase):
     assert self.resolver.source == SpeedLimitSource.car
 
   def test_a_tiny_camera_limit_is_ignored(self, mocker):
-    assert self._drive(mocker, 10, 0) == 0
+    assert self._drive(mocker, 4, 0) == 0
 
-  def test_fifteen_is_kept(self, mocker):
-    assert self._drive(mocker, 15, 0) == 15
-    assert self._drive(mocker, 0, 15) == 15
+  def test_five_and_up_are_kept(self, mocker):
+    for limit in (5, 10, 15):
+      assert self._drive(mocker, limit, 0) == limit
+      assert self._drive(mocker, 0, limit) == limit
 
   def test_the_12_13_drive(self, mocker):
     # map 45 with 4 ahead, then the lookup goes blank while the camera reads 15
@@ -362,6 +363,59 @@ class TestMinLimit(OpenpilotTestCase):
     resolver.offset_type = 0
     resolver.update_params = lambda: None
     assert self._drive(mocker, 0, 4, resolver=resolver) == 4
+
+
+class TestFarUnderMap(TestMinLimit):
+  """On a Rivian, a camera reading under half the posted map limit is ignored."""
+
+  def setup_method(self):
+    TestMinLimit.openpilot_setup_method(self)  # OpenpilotTestCase renames setup_method, so super() can't reach it
+    self.resolver.advisory_ratio = RIVIAN_ADVISORY_RATIO
+
+  def test_the_12_13_drive(self, mocker):
+    # a held camera 15 meets a map 45 with 4 ahead: the 15 stays ignored once the lookup goes blank
+    assert self._drive(mocker, 15, 45, ahead=4) == 45
+    assert self._drive(mocker, 15, 0, ahead=4) == 0
+
+  def test_exactly_half_is_kept(self, mocker):
+    assert self._drive(mocker, 15, 30) == 15
+    assert self._drive(mocker, 15, 0) == 15
+
+  def test_an_unmapped_road_takes_any_drop(self, mocker):
+    assert self._drive(mocker, 55, 0) == 55
+    assert self._drive(mocker, 25, 0) == 25
+
+  def test_another_reading_ends_it(self, mocker):
+    assert self._drive(mocker, 15, 45) == 45
+    assert self._drive(mocker, 35, 0) == 35
+    assert self._drive(mocker, 15, 0) == 15
+
+  def test_a_cleared_reading_ends_it(self, mocker):
+    assert self._drive(mocker, 15, 45) == 45
+    assert self._drive(mocker, 0, 0) == 0
+    assert self._drive(mocker, 15, 0) == 15
+
+  def test_the_map_agreeing_ends_it(self, mocker):
+    assert self._drive(mocker, 25, 55) == 55
+    assert self._drive(mocker, 25, 25) == 25
+    assert self._drive(mocker, 25, 0) == 25
+
+  def test_a_brief_wrong_map_match_does_not_end_an_override(self, mocker):
+    assert self._drive(mocker, 30, 45) == 30
+    assert self._drive(mocker, 30, 75) == 30
+    assert self._drive(mocker, 30, 45) == 30
+
+  def test_a_lasting_higher_map_limit_does(self, mocker):
+    assert self._drive(mocker, 30, 45) == 30
+    for _ in range(int(CAMERA_OVERRIDE_MAP_CHANGE_TIME / DT_MDL) + 2):
+      limit = self._drive(mocker, 30, 75)
+    assert limit == 75
+    assert self._drive(mocker, 30, 0) == 0
+
+  def test_off_unless_asked_for(self, mocker):
+    self.resolver.advisory_ratio = 0.
+    assert self._drive(mocker, 15, 45) == 45  # too far under for the camera to override the map anyway
+    assert self._drive(mocker, 15, 0) == 15
 
 
 def approach_speed_distance(v_target, v_ego):
