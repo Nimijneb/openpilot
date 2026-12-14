@@ -31,6 +31,10 @@ LIMIT_AHEAD_HANDOFF_MARGIN = 1.
 # more likely a ramp or side-road sign.
 CAMERA_OVER_MAP_MAX_DROP = 20. * CV.MPH_TO_MS
 CAMERA_OVERRIDE_MAP_CHANGE_TIME = 5.  # s
+# Fork: the lowest limit a Rivian takes from the map or the camera, anything lower is treated as no limit. The map once
+# handed on 4 mph on a 45 road and Speed Limit Assist brought the truck to a stop (12-13 drive). 15 itself is kept; the
+# margin absorbs unit rounding.
+RIVIAN_MIN_LIMIT = 15. * CV.MPH_TO_MS - 0.1
 ALL_SOURCES = tuple(SpeedLimitSource.schema.enumerants.values())
 
 
@@ -46,10 +50,11 @@ class SpeedLimitResolver:
   source: custom.LongitudinalPlanSP.SpeedLimit.Source
   speed_limit_offset: float
 
-  def __init__(self, camera_over_map: bool = False):
+  def __init__(self, camera_over_map: bool = False, min_limit: float = 0.):
     self.params = Params()
     self.frame = -1
     self.camera_over_map = camera_over_map
+    self.min_limit = min_limit  # m/s, limits below this are ignored
     self._override_limit = 0.  # the camera limit overriding the map, 0 if none
     self._overridden_map_limit = 0.  # the map limit it was lower than
     self._map_changed_frames = 0  # frames in a row the map has posted some other limit
@@ -139,9 +144,13 @@ class SpeedLimitResolver:
     self.limit_solutions[source] = 0.
     self.distance_solutions[source] = 0.
 
+  def _usable(self, limit: float) -> float:
+    """The limit, or 0 (none) if it is too low to believe."""
+    return limit if limit >= self.min_limit else 0.
+
   def _get_from_car_state(self, sm: messaging.SubMaster) -> None:
     self._reset_limit_sources(SpeedLimitSource.car)
-    self.limit_solutions[SpeedLimitSource.car] = sm['carStateSP'].speedLimit
+    self.limit_solutions[SpeedLimitSource.car] = self._usable(sm['carStateSP'].speedLimit)
     if abs(self.limit_solutions[SpeedLimitSource.car] - self._car_limit) > 0.01:
       self._car_limit = self.limit_solutions[SpeedLimitSource.car]
       self._car_limit_frame = self.frame
@@ -168,8 +177,8 @@ class SpeedLimitResolver:
     if gps_fix_age > LIMIT_MAX_MAP_DATA_AGE:
       return
 
-    speed_limit = map_data.speedLimit if map_data.speedLimitValid else 0.
-    next_speed_limit = map_data.speedLimitAhead if map_data.speedLimitAheadValid else 0.
+    speed_limit = self._usable(map_data.speedLimit) if map_data.speedLimitValid else 0.
+    next_speed_limit = self._usable(map_data.speedLimitAhead) if map_data.speedLimitAheadValid else 0.
 
     self._calculate_map_data_limits(sm, speed_limit, next_speed_limit, gps_fix_age)
 
