@@ -15,7 +15,8 @@ from openpilot.common.realtime import DT_MDL
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit import LIMIT_MAX_MAP_DATA_AGE, LIMIT_APPROACH_LAG, \
   LIMIT_APPROACH_DECEL, LIMIT_APPROACH_MARGIN
 
-from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_resolver import SpeedLimitResolver, ALL_SOURCES
+from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_resolver import SpeedLimitResolver, ALL_SOURCES, \
+  RIVIAN_MIN_LIMIT
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.common import Policy
 from openpilot.common.test import OpenpilotTestCase
 
@@ -307,6 +308,60 @@ class TestCameraOverMap(OpenpilotTestCase):
   def test_off_unless_asked_for(self, mocker):
     resolver = self._resolver()
     assert self._drive(mocker, 65, 75, resolver=resolver) == 75
+
+
+class TestMinLimit(OpenpilotTestCase):
+  """On a Rivian, a map or camera limit under 15 mph is treated as no limit."""
+
+  def setup_method(self):
+    self.resolver = SpeedLimitResolver(camera_over_map=True, min_limit=RIVIAN_MIN_LIMIT)
+    self.resolver.policy = Policy.map_data_priority
+    self.resolver.offset_type = 0
+    self.resolver.update_params = lambda: None
+
+  def _drive(self, mocker, camera, map_limit, ahead=0, resolver=None):
+    """One frame with these limits in mph (0 is none) at 33 mph; returns the limit resolved, in mph."""
+    resolver = resolver or self.resolver
+    values = {
+      'carStateSP': create_mock({'speedLimit': camera * CV.MPH_TO_MS}, mocker),
+      'liveMapDataSP': create_mock({
+        'speedLimit': map_limit * CV.MPH_TO_MS, 'speedLimitValid': map_limit > 0,
+        'speedLimitAhead': ahead * CV.MPH_TO_MS, 'speedLimitAheadValid': ahead > 0, 'speedLimitAheadDistance': 40.,
+      }, mocker),
+      'gpsLocation': create_mock({}, mocker),
+    }
+    sm = mocker.MagicMock()
+    sm.recv_time = {'gpsLocation': time.monotonic()}
+    sm.__getitem__.side_effect = lambda key: values[key]
+    resolver.update(33. * CV.MPH_TO_MS, sm)
+    return round(resolver.speed_limit * CV.MS_TO_MPH)
+
+  def test_a_tiny_limit_ahead_is_not_handed_on(self, mocker):
+    assert self._drive(mocker, 0, 45, ahead=4) == 45
+    assert self.resolver.distance == 0.
+
+  def test_a_tiny_current_map_limit_falls_back_to_the_camera(self, mocker):
+    assert self._drive(mocker, 35, 4) == 35
+    assert self.resolver.source == SpeedLimitSource.car
+
+  def test_a_tiny_camera_limit_is_ignored(self, mocker):
+    assert self._drive(mocker, 10, 0) == 0
+
+  def test_fifteen_is_kept(self, mocker):
+    assert self._drive(mocker, 15, 0) == 15
+    assert self._drive(mocker, 0, 15) == 15
+
+  def test_the_12_13_drive(self, mocker):
+    # map 45 with 4 ahead, then the lookup goes blank while the camera reads 15
+    assert self._drive(mocker, 15, 45, ahead=4) == 45
+    assert self._drive(mocker, 15, 0, ahead=4) == 15  # the camera's 15 still applies, the 4 never does
+
+  def test_no_minimum_unless_asked_for(self, mocker):
+    resolver = SpeedLimitResolver()
+    resolver.policy = Policy.map_data_priority
+    resolver.offset_type = 0
+    resolver.update_params = lambda: None
+    assert self._drive(mocker, 0, 4, resolver=resolver) == 4
 
 
 def approach_speed_distance(v_target, v_ego):
