@@ -11,6 +11,8 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+import sys
+
 import numpy as np
 
 from opendbc.can import CANPacker, CANParser
@@ -38,6 +40,19 @@ GearShifter = structs.CarState.GearShifter
 
 ANGLE_TX_ADDRS = {0x110, 0x100}
 
+# These tests were written for opendbc on its own, where openpilot's Params can't be imported and CarController
+# runs with its defaults (angle steering on, no low-speed torque threshold). Inside the openpilot tree, as in the dev
+# build's test gate, the real Params would read unset keys instead, so hide it for this module.
+_hide_params = mock.patch.dict(sys.modules, {"openpilot.common.params": None})
+
+
+def setUpModule():
+  _hide_params.start()
+
+
+def tearDownModule():
+  _hide_params.stop()
+
 
 def _fp(gen2=False, long_kit=False, xnor_box=False):
   fp = {i: {} for i in range(8)}
@@ -57,7 +72,8 @@ def _get_cp(**kwargs):
 class TestHarnessDetection(unittest.TestCase):
   def test_no_angle_harness_is_torque(self):
     # the unification invariant: a truck with no 0x1310 is a valid torque config, never dashcam,
-    # and keeps upcoming/dev's values exactly (no angle tuning leaks in)
+    # and keeps this fork's torque values (no angle tuning leaks in; the fork steers at standstill
+    # with a 0.8 s steer limit timer)
     for cfg in (dict(), dict(long_kit=True), dict(gen2=True)):
       with self.subTest(cfg=cfg):
         cp = _get_cp(**cfg)
@@ -65,11 +81,11 @@ class TestHarnessDetection(unittest.TestCase):
         self.assertEqual(cp.steerControlType, structs.CarParams.SteerControlType.torque)
         self.assertFalse(cp.flags & RivianFlags.ANGLE_HARNESS)
         self.assertFalse(cp.safetyConfigs[0].safetyParam & RivianSafetyFlags.ANGLE_CONTROL)
-        self.assertFalse(cp.steerAtStandstill)
+        self.assertTrue(cp.steerAtStandstill)
         self.assertAlmostEqual(cp.lateralSmoothSeconds, 0.0, places=5)
         self.assertAlmostEqual(cp.lateralCrawlHoldSpeed, 0.0, places=5)
         self.assertAlmostEqual(cp.steerActuatorDelay, 0.15, places=5)
-        self.assertAlmostEqual(cp.steerLimitTimer, 0.4, places=5)
+        self.assertAlmostEqual(cp.steerLimitTimer, 0.8, places=5)
 
   def test_xnor_box_unlocks_angle(self):
     for cfg in (dict(xnor_box=True), dict(gen2=True, xnor_box=True)):
@@ -87,8 +103,11 @@ class TestHarnessDetection(unittest.TestCase):
         self.assertAlmostEqual(cp.steerLimitTimer, 0.8, places=5)
 
   def test_angle_plus_long_safety_param(self):
-    # the long flag is OR'd in independently of the angle helper, so angle+long gives param 5
-    cp = CarInterface.get_params(CAR.RIVIAN_R1, _fp(xnor_box=True), [], alpha_long=True, is_release=False, docs=False)
+    # the long flag is OR'd in independently of the angle helper, so angle+long gives param 5. In this fork openpilot
+    # long comes from the longitudinal harness (get_params_sp), so the truck here has both boxes
+    fp = _fp(xnor_box=True, long_kit=True)
+    cp = CarInterface.get_params(CAR.RIVIAN_R1, fp, [], alpha_long=True, is_release=False, docs=False)
+    CarInterface.get_params_sp(cp, CAR.RIVIAN_R1, fp, [], alpha_long=True, is_release_sp=False, docs=False)
     self.assertTrue(cp.flags & RivianFlags.ANGLE_HARNESS)
     self.assertTrue(cp.openpilotLongitudinalControl)
     self.assertEqual(cp.safetyConfigs[0].safetyParam,
@@ -103,7 +122,8 @@ class TestHarnessDetection(unittest.TestCase):
     self.assertTrue(_get_cp(gen2=True).flags & RivianFlags.GEN2)
 
   def test_long_kit_detection_sp(self):
-    # Gen 1 is eligible for alpha long on any harness (upstream opendbc #3805); on Gen 2 only the kit makes it available
+    # only the kit makes alpha long available here; a Gen 1 stock-harness truck gets it through the
+    # RivianStockHarnessLong opt-in (sunnypilot/car/interfaces.py), not the car interface
     for gen2 in (False, True):
       for long_kit in (False, True):
         with self.subTest(gen2=gen2, long_kit=long_kit):
@@ -111,7 +131,7 @@ class TestHarnessDetection(unittest.TestCase):
           cp_sp = CarInterface.get_params_sp(cp, CAR.RIVIAN_R1, _fp(gen2=gen2, long_kit=long_kit), [], alpha_long=False,
                                              is_release_sp=False, docs=False)
           self.assertEqual(bool(cp_sp.flags & RivianFlagsSP.LONGITUDINAL_HARNESS_UPGRADE), long_kit)
-          self.assertEqual(cp.alphaLongitudinalAvailable, long_kit or not gen2)
+          self.assertEqual(cp.alphaLongitudinalAvailable, long_kit)
           self.assertFalse(cp.openpilotLongitudinalControl)  # alpha_long off: never on
 
 

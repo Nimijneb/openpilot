@@ -39,6 +39,7 @@ def _planner(brand='rivian', long=True, harness=False):
   planner = object.__new__(LongitudinalPlannerSP)
   planner.CP = structs.CarParams(brand=brand, openpilotLongitudinalControl=long)
   planner.CP_SP = structs.CarParamsSP()
+  planner.cruise_speed_offset_ms = 0.0  # Live Learning Speed Correction off
   if harness:
     planner.CP_SP.flags |= RivianFlagsSP.LONGITUDINAL_HARNESS_UPGRADE.value
   planner.mpc = SimpleNamespace(v_cruise_for_stop_gate=0.)

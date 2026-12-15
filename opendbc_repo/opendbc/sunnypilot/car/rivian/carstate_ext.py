@@ -145,12 +145,6 @@ class CarStateExt:
     stalk_down2 = vdm_request == 4
     stalk_down = vdm_request in (3, 4)
 
-    # pick up a display preference changed while parked without needing a new drive
-    self._speed_pref_counter += 1
-    if self._speed_pref_counter >= 100:  # ~1 s at the 100 Hz car loop
-      self._speed_pref_counter = 0
-      self._refresh_speed_prefs()
-
     # Save set speed on ACC deactivation (before vEgoCluster reset so value is intact)
     if self._resume_enabled:
       if self._prev_cruise_enabled and not ret.cruiseState.enabled:
@@ -278,6 +272,29 @@ class CarStateExt:
 
     return button_events
 
+  def update_longitudinal_upgrade(self, ret: structs.CarState, can_parsers: dict[StrEnum, CANParser]) -> list:
+    """openpilot longitudinal set speed (AdventurePilot's name for it, which its tests call)."""
+    if not self.CP.openpilotLongitudinalControl:
+      return []
+
+    # pick up a display preference changed while parked without needing a new drive
+    self._speed_pref_counter += 1
+    if self._speed_pref_counter >= 100:  # ~1 s at the 100 Hz car loop
+      self._speed_pref_counter = 0
+      self._refresh_speed_prefs()
+
+    # Stalk set/resume handling reads the pt bus, so it works on the stock harness too; only the wheel
+    # +/− buttons and the distance scroll wheel need the longitudinal harness's extra alt bus. On the
+    # stock harness the stalk only engages cruise -- the longitudinal planner lets the posted limit
+    # (map/vision) set the speed, with this stalk speed kept as the fallback when no limit is available.
+    button_events = []
+    if self.CP_SP.flags & RivianFlagsSP.LONGITUDINAL_HARNESS_UPGRADE:
+      button_events.extend(self.update_harness_controls(can_parsers))
+    button_events.extend(self._update_longitudinal_stalk(ret, can_parsers[Bus.pt]))
+    self.set_speed = max(MIN_SET_SPEED, min(self.set_speed, MAX_SET_SPEED))
+    ret.cruiseState.speed = self.set_speed
+    return button_events
+
   def update_speed_limit(self, ret: structs.CarState, ret_sp: structs.CarStateSP, can_parsers: dict[StrEnum, CANParser]) -> None:
     """The truck's forward-camera TSR limit (0x370 ACM_tsrCmd on the adas bus) is the "car"/vision source for Speed
     Limit Assist. ACM_tsrSpdDisClsMain is the limit the cluster shows, in the cluster's units. The ACM shows a sign for
@@ -309,16 +326,7 @@ class CarStateExt:
   def update_ext(self, ret: structs.CarState, ret_sp: structs.CarStateSP, can_parsers: dict[StrEnum, CANParser]) -> None:
     button_events = []
 
-    if self.CP.openpilotLongitudinalControl:
-      # Stalk set/resume handling reads the pt bus, so it works on the stock harness too; only the wheel
-      # +/− buttons and the distance scroll wheel need the longitudinal harness's extra alt bus. On the
-      # stock harness the stalk only engages cruise -- the longitudinal planner lets the posted limit
-      # (map/vision) set the speed, with this stalk speed kept as the fallback when no limit is available.
-      if self.CP_SP.flags & RivianFlagsSP.LONGITUDINAL_HARNESS_UPGRADE:
-        button_events.extend(self.update_harness_controls(can_parsers))
-      button_events.extend(self._update_longitudinal_stalk(ret, can_parsers[Bus.pt]))
-      self.set_speed = max(MIN_SET_SPEED, min(self.set_speed, MAX_SET_SPEED))
-      ret.cruiseState.speed = self.set_speed
+    button_events.extend(self.update_longitudinal_upgrade(ret, can_parsers))
 
     # Vision-based speed limit from the truck's own TSR camera; feeds Speed Limit Assist's "car" source.
     self.update_speed_limit(ret, ret_sp, can_parsers)

@@ -35,6 +35,7 @@ class TestStalkDenyTap:
     cs._deny_tap = False
     cs._pin_hold_frames = 0
     cs._pin_armed = False
+    cs._true_v_ego_ui = False  # the set speed snaps to the dash cluster's speed (vEgoCluster)
     self.cs = cs
     self.parser = _FakeParser()
 

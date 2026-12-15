@@ -86,8 +86,10 @@ class TestBlockedEngagePress(unittest.TestCase):
 
 
 class TestLongitudinalAvailability(unittest.TestCase):
-  """Upstream opendbc #3805: Gen 1 runs alpha longitudinal on the stock harness. Gen 2 still needs the longitudinal
-  harness (0x131a). openpilot longitudinal only ever turns on with AlphaLongitudinalEnabled."""
+  """The longitudinal harness (0x131a) makes openpilot longitudinal available. In this fork a Gen 1 truck on the stock
+  harness gets it only through the RivianStockHarnessLong opt-in (sunnypilot/car/interfaces.py, tested in
+  test_alpha_long_available.py), so the car interface alone leaves it off. openpilot longitudinal only ever turns
+  on with AlphaLongitudinalEnabled."""
 
   @staticmethod
   def _get(fingerprint_bus1, gen1=True, alpha_long=True):
@@ -111,9 +113,9 @@ class TestLongitudinalAvailability(unittest.TestCase):
     self.assertEqual(CP.openpilotLongitudinalControl, expected)
     self.assertEqual(bool(CP.safetyConfigs[0].safetyParam & RivianSafetyFlags.LONG_CONTROL), expected)
 
-  def test_gen1_stock_harness_allows_openpilot_long(self):
-    self.assertLong(self._get([]), True)
-    self.assertLong(self._get([0x1310]), True)
+  def test_gen1_stock_harness_long_needs_the_opt_in(self):
+    self.assertLong(self._get([]), False)
+    self.assertLong(self._get([0x1310]), False)
 
   def test_gen1_toggle_off_keeps_stock_long(self):
     self.assertLong(self._get([], alpha_long=False), False)
@@ -312,6 +314,9 @@ class TestRivianTsrSpeedLimit(unittest.TestCase):
     class DisabledParams:
       def get_bool(self, key):
         return False
+
+      def get(self, key, return_default=False):
+        return 0
 
     params_module = types.ModuleType('openpilot.common.params')
     params_module.Params = DisabledParams
