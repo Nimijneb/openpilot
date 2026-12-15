@@ -241,16 +241,13 @@ class TestRivianHarnessEligibility(unittest.TestCase):
             if harness:
               fingerprint[1][0x131a] = 8
             cp = CarInterface.get_params(CAR.RIVIAN_R1, fingerprint, [], alpha_long, False, False)
-            # Gen 1 is eligible on the stock harness (upstream #3805); Gen 2 only after the harness-specific SP pass.
-            self.assertEqual(cp.alphaLongitudinalAvailable, gen1)
-            self.assertEqual(cp.openpilotLongitudinalControl, gen1 and alpha_long)
+            # No GEN1-only broadening before the harness-specific SP pass.
+            self.assertFalse(cp.alphaLongitudinalAvailable)
+            self.assertFalse(cp.openpilotLongitudinalControl)
             sp = CarInterface.get_params_sp(cp, CAR.RIVIAN_R1, fingerprint, [], alpha_long, False, False)
-            available = gen1 or harness
-            self.assertEqual(cp.alphaLongitudinalAvailable, available)
-            self.assertEqual(cp.openpilotLongitudinalControl, available and alpha_long)
-            self.assertEqual(bool(cp.safetyConfigs[0].safetyParam & RivianSafetyFlags.LONG_CONTROL), available and alpha_long)
-            # BSM and the radar still come only from the longitudinal harness
-            self.assertEqual(cp.radarUnavailable, not harness)
+            self.assertEqual(cp.alphaLongitudinalAvailable, harness)
+            self.assertEqual(cp.openpilotLongitudinalControl, harness and alpha_long)
+            self.assertEqual(bool(cp.safetyConfigs[0].safetyParam & RivianSafetyFlags.LONG_CONTROL), harness and alpha_long)
             self.assertEqual(bool(sp.flags & RivianFlagsSP.LONGITUDINAL_HARNESS_UPGRADE), harness)
             self.assertEqual(has_bsm(cp, sp), harness)
             self.assertFalse(has_bsm(cp, None))
