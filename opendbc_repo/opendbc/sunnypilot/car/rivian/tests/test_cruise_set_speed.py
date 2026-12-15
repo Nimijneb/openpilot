@@ -11,6 +11,7 @@ import pytest
 from opendbc.car import Bus, structs
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.sunnypilot.car.rivian.carstate_ext import CarStateExt
+from opendbc.sunnypilot.car.rivian.values import RivianFlagsSP
 
 IDLE, DOWN_1 = 0, 3
 
@@ -35,7 +36,8 @@ def _make(true_speed=False, live_correction=False, offset_kph=0, comma4=False, *
   # built without __init__, which reads openpilot Params and the hardware type
   cs = CarStateExt.__new__(CarStateExt)
   cs.CP = structs.CarParams(brand='rivian', openpilotLongitudinalControl=True)
-  cs.CP_SP = structs.CarParamsSP()
+  # the wheel speed buttons are on the longitudinal harness's alt bus, so this fork reads them only with that harness
+  cs.CP_SP = structs.CarParamsSP(flags=RivianFlagsSP.LONGITUDINAL_HARNESS_UPGRADE.value)
   cs.set_speed = 10.0
   cs.increase_button = cs.decrease_button = False
   cs.distance_button = 0
@@ -47,6 +49,10 @@ def _make(true_speed=False, live_correction=False, offset_kph=0, comma4=False, *
   cs._resume_acc_counter = 0
   cs._prev_stalk_down2 = cs._prev_stalk_down = False
   cs._frames_since_acc_on = 0
+  # this fork's stalk deny tap and pin hold (test_stalk_deny.py)
+  cs._deny_tap = False
+  cs._pin_hold_frames = 0
+  cs._pin_armed = False
   cs._increase_long_pressed = cs._decrease_long_pressed = False
   cs.cruise_button_offset = params.pop("button_offset", 0)
   cs._params = FakeParams(TrueVEgoUI=true_speed, SPLiveSpeedCorrectionEnabled=live_correction,

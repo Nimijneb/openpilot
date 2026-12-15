@@ -86,8 +86,10 @@ class TestBlockedEngagePress(unittest.TestCase):
 
 
 class TestLongitudinalAvailability(unittest.TestCase):
-  """Upstream opendbc #3805: Gen 1 runs alpha longitudinal on the stock harness. Gen 2 still needs the longitudinal
-  harness (0x131a). openpilot longitudinal only ever turns on with AlphaLongitudinalEnabled."""
+  """The longitudinal harness (0x131a) makes openpilot longitudinal available. In this fork a Gen 1 truck on the stock
+  harness gets it only through the RivianStockHarnessLong opt-in (sunnypilot/car/interfaces.py, tested in
+  test_alpha_long_available.py), so the car interface alone leaves it off. openpilot longitudinal only ever turns
+  on with AlphaLongitudinalEnabled."""
 
   @staticmethod
   def _get(fingerprint_bus1, gen1=True, alpha_long=True):
@@ -111,9 +113,9 @@ class TestLongitudinalAvailability(unittest.TestCase):
     self.assertEqual(CP.openpilotLongitudinalControl, expected)
     self.assertEqual(bool(CP.safetyConfigs[0].safetyParam & RivianSafetyFlags.LONG_CONTROL), expected)
 
-  def test_gen1_stock_harness_allows_openpilot_long(self):
-    self.assertLong(self._get([]), True)
-    self.assertLong(self._get([0x1310]), True)
+  def test_gen1_stock_harness_long_needs_the_opt_in(self):
+    self.assertLong(self._get([]), False)
+    self.assertLong(self._get([0x1310]), False)
 
   def test_gen1_toggle_off_keeps_stock_long(self):
     self.assertLong(self._get([], alpha_long=False), False)
@@ -239,16 +241,13 @@ class TestRivianHarnessEligibility(unittest.TestCase):
             if harness:
               fingerprint[1][0x131a] = 8
             cp = CarInterface.get_params(CAR.RIVIAN_R1, fingerprint, [], alpha_long, False, False)
-            # Gen 1 is eligible on the stock harness (upstream #3805); Gen 2 only after the harness-specific SP pass.
-            self.assertEqual(cp.alphaLongitudinalAvailable, gen1)
-            self.assertEqual(cp.openpilotLongitudinalControl, gen1 and alpha_long)
+            # No GEN1-only broadening before the harness-specific SP pass.
+            self.assertFalse(cp.alphaLongitudinalAvailable)
+            self.assertFalse(cp.openpilotLongitudinalControl)
             sp = CarInterface.get_params_sp(cp, CAR.RIVIAN_R1, fingerprint, [], alpha_long, False, False)
-            available = gen1 or harness
-            self.assertEqual(cp.alphaLongitudinalAvailable, available)
-            self.assertEqual(cp.openpilotLongitudinalControl, available and alpha_long)
-            self.assertEqual(bool(cp.safetyConfigs[0].safetyParam & RivianSafetyFlags.LONG_CONTROL), available and alpha_long)
-            # BSM and the radar still come only from the longitudinal harness
-            self.assertEqual(cp.radarUnavailable, not harness)
+            self.assertEqual(cp.alphaLongitudinalAvailable, harness)
+            self.assertEqual(cp.openpilotLongitudinalControl, harness and alpha_long)
+            self.assertEqual(bool(cp.safetyConfigs[0].safetyParam & RivianSafetyFlags.LONG_CONTROL), harness and alpha_long)
             self.assertEqual(bool(sp.flags & RivianFlagsSP.LONGITUDINAL_HARNESS_UPGRADE), harness)
             self.assertEqual(has_bsm(cp, sp), harness)
             self.assertFalse(has_bsm(cp, None))
@@ -312,6 +311,9 @@ class TestRivianTsrSpeedLimit(unittest.TestCase):
     class DisabledParams:
       def get_bool(self, key):
         return False
+
+      def get(self, key, return_default=False):
+        return 0
 
     params_module = types.ModuleType('openpilot.common.params')
     params_module.Params = DisabledParams
