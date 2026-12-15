@@ -82,7 +82,7 @@ def _text_shadow(font: rl.Font, text: str, size: int, clip: rl.Rectangle) -> np.
 
 
 def _draw_text(font: rl.Font, text: str, pos: rl.Vector2, size: int, alpha: float, clip: rl.Rectangle,
-               color: tuple[int, int, int] = (255, 255, 255)) -> None:
+               tint: rl.Color | None = None) -> None:
   key = (font.texture.id, text, size)
   if key not in _text_shadows:
     _text_shadows[key] = _text_shadow(font, text, size, clip)
@@ -91,7 +91,9 @@ def _draw_text(font: rl.Font, text: str, pos: rl.Vector2, size: int, alpha: floa
   rl.cpu.target_raylib()
   rl.cpu.blit(shadow, w, h, w, True, rl.Rectangle(0, 0, w, h), rl.Rectangle(pos.x - SHADOW_PAD, pos.y - SHADOW_PAD + SHADOW_OFFSET, w, h),
               rl.Vector2(0, 0), 0.0, rl.Color(0, 0, 0, int(255 * alpha)), True)
-  rl.draw_text_ex(font, text, pos, size, 0, rl.Color(*color, int(255 * 0.9 * alpha)))
+  # tint: optional RGB for the text (AP: the set speed turns MODEL_OFF_COLOR with model speed off); the shadow stays black
+  r, g, b = (tint.r, tint.g, tint.b) if tint is not None else (255, 255, 255)
+  rl.draw_text_ex(font, text, pos, size, 0, rl.Color(r, g, b, int(255 * 0.9 * alpha)))
 
 
 class HudRenderer(Widget):
@@ -128,6 +130,8 @@ class HudRenderer(Widget):
     self._status = StatusFade(0.1)
     self._wheel_critical_filter = FirstOrderFilter(0, 0.1, 1 / gui_app.target_fps)
     self._wheel_angle_filter = FirstOrderFilter(0, 0.1, 1 / gui_app.target_fps)
+    self.wheel_tint: rl.Color | None = None  # optional RGB tint for the non-critical wheel
+    self._wheel_hit_rect: rl.Rectangle | None = None  # padded tap target, set while drawing the wheel
     self.set_speed_tint: rl.Color | None = None  # optional RGB tint for the set speed number
 
     self._set_speed_alpha_filter = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)
@@ -140,6 +144,11 @@ class HudRenderer(Widget):
   def set_wheel_critical_icon(self, critical: bool):
     """Set the wheel icon to critical or normal state."""
     self._show_wheel_critical = critical
+
+  def angle_tap_consumed(self) -> bool:
+    # Generic hook: did a wheel tap get consumed this frame (so the road view should not also
+    # navigate home)? Base has no tap handling; the sunnypilot mici hud overrides this.
+    return False
 
   def set_torque_bar_hidden(self, hidden: bool):
     self._torque_bar.set_hidden(hidden)
@@ -259,7 +268,7 @@ class HudRenderer(Widget):
   def _draw_steering_wheel(self, rect: rl.Rectangle) -> None:
     engaged = self._status.weight(UIStatus.ENGAGED) + self._status.weight(UIStatus.LAT_ONLY)
     critical = self._wheel_critical_filter.update(self._show_wheel_critical) * engaged
-    status_color = self._status.color({UIStatus.ENGAGED: WHEEL_GREEN, UIStatus.OVERRIDE: WHEEL_WHITE, UIStatus.DISENGAGED: WHEEL_WHITE})
+    status_color = self._status.color({UIStatus.ENGAGED: self.wheel_tint or WHEEL_GREEN, UIStatus.OVERRIDE: WHEEL_WHITE, UIStatus.DISENGAGED: WHEEL_WHITE})
     wheel_color = lerp_color(status_color, WHEEL_ORANGE, critical)
     wheel_txt = self._txt_wheel
 
@@ -268,6 +277,11 @@ class HudRenderer(Widget):
     pos_y = int(rect.y + rect.height - 10 - wheel_txt.height / 2)
     # ease between the live angle and rest on ignition changes; carState keeps its last angle once stopped
     rotation = -ui_state.sm['carState'].steeringAngleDeg * self._wheel_angle_filter.update(ui_state.started and ui_state.received_since_started('carState'))
+
+    # padded tap target around the (center-anchored) wheel, for the sunnypilot angle/torque toggle
+    tap_pad = 25
+    self._wheel_hit_rect = rl.Rectangle(pos_x - wheel_txt.width / 2 - tap_pad, pos_y - wheel_txt.height / 2 - tap_pad,
+                                        wheel_txt.width + 2 * tap_pad, wheel_txt.height + 2 * tap_pad)
 
     alpha = 255 * (1 - (1 - DIMMED_ICON_ALPHA) * self._status.weight(UIStatus.DISENGAGED))
     rl.draw_texture_pro(wheel_txt, rl.Rectangle(0, 0, wheel_txt.width, wheel_txt.height),
@@ -299,9 +313,8 @@ class HudRenderer(Widget):
       set_speed *= KM_TO_MILE
 
     set_speed_text = CRUISE_DISABLED_CHAR if not self.is_cruise_set else str(round(set_speed))
-    # fork: the set speed number keeps its tint (model speed control off)
-    tint = (self.set_speed_tint.r, self.set_speed_tint.g, self.set_speed_tint.b) if self.set_speed_tint is not None else (255, 255, 255)
-    _draw_text(self._font_display, set_speed_text, rl.Vector2(x + 13 + 4, y + 3 - 8 - 3 + 4), FONT_SIZES.set_speed, alpha, rect, tint)
+    _draw_text(self._font_display, set_speed_text, rl.Vector2(x + 13 + 4, y + 3 - 8 - 3 + 4), FONT_SIZES.set_speed, alpha, rect,
+               self.set_speed_tint)
     _draw_text(self._font_semi_bold, tr("MAX"), rl.Vector2(x + 25, y + FONT_SIZES.set_speed - 7 + 4), FONT_SIZES.max_speed, alpha, rect)
 
   def _draw_set_speed_chip(self, rect: rl.Rectangle) -> None:
