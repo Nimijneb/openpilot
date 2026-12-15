@@ -33,13 +33,69 @@ class TestJetlinkSeam(GuardedTest, OpenpilotTestCase):
     """
     from openpilot.sunnypilot.modeld_v2.modeld import ModelState
     names = [name for name in inspect.signature(ModelState.get_action_from_model).parameters if name != 'self']
-    assert names[-1] == 'lat_smooth_seconds'
-    positional = [object() for _ in names[:-1]]
-    with mock.patch('openpilot.selfdrive.modeld.modeld.get_action_from_model') as stock:
-      action = jetlink_adapter.adapter().action_function()
-      action(*positional, lat_smooth_seconds=0.25)
-    args, kwargs = stock.call_args
-    assert list(args[:5]) == positional[:5] and args[5] == 0.25 and len(args) == 6 and kwargs == {}
+    assert names[5] == 'blendful' and names[-1] == 'lat_smooth_seconds'
+    # the adapter reads prev_action's curvature and compares v_ego with the
+    # lateral speed floor, so those two are real
+    positional = [object(), mock.Mock(desiredCurvature=0.0), object(), object(), 10.0]
+    for blendful in (None, lambda curvature: 0.0):
+      for smooth, expected in ((None, 0.0), (0.25, 0.25)):
+        with mock.patch('openpilot.selfdrive.modeld.modeld.get_action_from_model') as stock:
+          stock.return_value = mock.Mock(desiredCurvature=0.0)
+          action = jetlink_adapter.adapter().action_function()
+          action(*positional, blendful, lat_smooth_seconds=smooth)
+        args, kwargs = stock.call_args
+        assert list(args) == positional + [expected] and kwargs == {}
+
+  def test_blendful_nudges_the_large_models_curvature_before_smoothing(self):
+    """With the large model driving, Blendful was dropped. Its nudge now goes on
+    the raw curvature, then stock's smoothing, as modeld_v2 does for the local
+    model (from AdventurePilot 5f460841d)."""
+    import numpy as np
+    from openpilot.cereal import log
+    from openpilot.selfdrive.modeld import modeld as stock_modeld
+    action = jetlink_adapter.adapter().action_function()
+    prev = log.ModelDataV2.Action(desiredCurvature=0.001, desiredAcceleration=0.2)
+    output = {'action': np.array([[0.002 * 10. ** 2, 0.5]], dtype=np.float32)}  # curvature * v^2, then accel
+    args = (output, prev, 0.2, 0.3, 10.)
+
+    plain = action(*args, None)
+    expected = stock_modeld.get_action_from_model(*args)
+    assert np.isclose(plain.desiredCurvature, expected.desiredCurvature)
+    assert np.isclose(plain.desiredAcceleration, expected.desiredAcceleration)
+
+    nudged = action(*args, lambda curvature: 0.0005)
+    assert np.isclose(nudged.desiredCurvature, expected.desiredCurvature + 0.0005)  # LAT_SMOOTH_SECONDS is 0
+    assert np.isclose(nudged.desiredAcceleration, expected.desiredAcceleration)
+
+    with mock.patch.object(stock_modeld, 'LAT_SMOOTH_SECONDS', 0.5):
+      raw = stock_modeld.get_action_from_model(*args, 0.5)
+      smoothed = action(*args, lambda curvature: 0.001)
+      alpha = 1 - np.exp(-0.05 / 0.5)
+      raw_curvature = (raw.desiredCurvature - (1 - alpha) * 0.001) / alpha
+      assert np.isclose(smoothed.desiredCurvature, alpha * (raw_curvature + 0.001) + (1 - alpha) * 0.001)
+
+    # modeld_v2's crawl smoothing time comes in as lat_smooth_seconds and is used the same way
+    raw = stock_modeld.get_action_from_model(*args, 0.5)
+    smoothed = action(*args, lambda curvature: 0.001, lat_smooth_seconds=0.5)
+    alpha = 1 - np.exp(-0.05 / 0.5)
+    raw_curvature = (raw.desiredCurvature - (1 - alpha) * 0.001) / alpha
+    assert np.isclose(smoothed.desiredCurvature, alpha * (raw_curvature + 0.001) + (1 - alpha) * 0.001)
+
+    crawling = action(output, prev, 0.2, 0.3, 0.1, lambda curvature: 0.01)
+    assert np.isclose(crawling.desiredCurvature, 0.001)  # below MIN_LAT_CONTROL_SPEED the wheel holds, nudge or not
+
+  def test_every_modeld_v2_action_call_fits_the_adapter(self):
+    """Whatever modeld_v2 passes to get_action_from_model, the large model's
+    function must accept it (from EVPilotGo d2fc1974a)."""
+    import ast
+    params = inspect.signature(jetlink_adapter.adapter().action_function()).parameters
+    source = (REPO / "openpilot/sunnypilot/modeld_v2/modeld.py").read_text()
+    calls = [n for n in ast.walk(ast.parse(source)) if isinstance(n, ast.Call)
+             and isinstance(n.func, ast.Attribute) and n.func.attr == 'get_action_from_model']
+    assert calls
+    for call in calls:
+      assert len(call.args) <= len(params)
+      assert {k.arg for k in call.keywords} <= set(params)
 
   def test_every_hook_answers_as_the_link_off(self):
     assert check_fallback(jetlink_adapter._Off("why"), jetlink_adapter.HOOK_NAMES,

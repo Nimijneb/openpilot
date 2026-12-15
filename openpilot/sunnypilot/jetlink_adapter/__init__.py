@@ -120,15 +120,30 @@ def _adapter_class():
       # lat_action_t, long_action_t, v_ego, blendful), and stock's sixth
       # parameter is lat_smooth_seconds: handed straight through, blendful's
       # partial reached smooth_value() as the time constant and modeld died on
-      # the first frame above MIN_LAT_CONTROL_SPEED. The large model keeps
-      # stock's action path, smoothing included; blendful is the local
-      # bundle's
-      # modeld_v2 also passes lat_smooth_seconds (the car's crawl smoothing); it goes through as stock's sixth argument.
-      from openpilot.selfdrive.modeld.modeld import get_action_from_model
+      # the first frame above MIN_LAT_CONTROL_SPEED. So blendful never goes to
+      # stock: the large model keeps stock's action path, and Blendful's nudge
+      # goes on its raw curvature before the lateral smoothing, as in
+      # modeld_v2's own get_action_from_model (from AdventurePilot 5f460841d,
+      # idea from EVPilotGo d2fc1974a). modeld_v2 also passes lat_smooth_seconds
+      # (the car's crawl smoothing, from AdventurePilot e056f4d): it goes to stock
+      # as its sixth argument and is the time constant used after the nudge
+      import math
+      from openpilot.common.realtime import DT_MDL
+      from openpilot.selfdrive.controls.lib.drive_helpers import smooth_value
+      from openpilot.selfdrive.modeld import modeld as stock
 
-      def action(model_output, prev_action, lat_action_t, long_action_t, v_ego, blendful=None, lat_smooth_seconds=0.0):
-        return get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego,
-                                     0.0 if lat_smooth_seconds is None else lat_smooth_seconds)
+      def action(model_output, prev_action, lat_action_t, long_action_t, v_ego, blendful=None, lat_smooth_seconds=None):
+        tau = stock.LAT_SMOOTH_SECONDS if lat_smooth_seconds is None else lat_smooth_seconds
+        out = stock.get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego, tau)
+        if blendful is None or v_ego <= stock.MIN_LAT_CONTROL_SPEED:
+          return out  # below the floor stock holds the wheel: no nudge
+        # stock already smoothed (identity at tau = 0): take back the raw
+        # curvature, nudge it, then smooth it the way stock does
+        alpha = 1 - math.exp(-DT_MDL / tau) if tau > 0 else 1.0
+        prev = prev_action.desiredCurvature
+        raw = (out.desiredCurvature - (1 - alpha) * prev) / alpha
+        out.desiredCurvature = float(smooth_value(raw + blendful(raw), prev, tau))
+        return out
       return action
 
     # The large model is comma's, so the stock parser, constants and action path
