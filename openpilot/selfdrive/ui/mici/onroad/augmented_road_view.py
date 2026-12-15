@@ -219,9 +219,12 @@ class AugmentedRoadView(CameraView):
       self._offroad_sublabel.set_text("to use sunnypilot")
 
   def _handle_mouse_release(self, mouse_pos: MousePos):
-    # Don't trigger the go-home click if the bookmark swipe or a HUD tap (the MAX box Use Legacy (Chill)
-    # Speed Control switch) consumed this touch.
-    if not self._bookmark_icon.interacting() and not self._hud_renderer.hud_tap_consumed():
+    # Don't trigger the go-home click if the bookmark swipe or a HUD tap consumed this touch: the wheel icon
+    # (angle/torque toggle) or the MAX box (Use Legacy (Chill) Speed Control switch). Both are read every time,
+    # as each clears when read.
+    angle_tap = self._hud_renderer.angle_tap_consumed()
+    hud_tap = self._hud_renderer.hud_tap_consumed()
+    if not self._bookmark_icon.interacting() and not angle_tap and not hud_tap:
       super()._handle_mouse_release(mouse_pos)
 
   def _render(self, rect: rl.Rectangle):

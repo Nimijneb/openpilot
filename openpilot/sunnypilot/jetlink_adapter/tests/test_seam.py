@@ -26,24 +26,25 @@ class TestJetlinkSeam(GuardedTest, OpenpilotTestCase):
       assert check_seam(str(REPO / modeld)) == [], modeld
 
   def test_the_large_model_takes_modeld_v2s_action_call(self):
-    """modeld_v2 calls the model's get_action_from_model with its own arguments,
-    blendful sixth. The large model runs stock's function, whose sixth is
-    lat_smooth_seconds: the partial reached smooth_value() and modeld died
-    once the truck moved. Stock's must get modeld_v2's first five, no more.
+    """modeld_v2 calls the model's get_action_from_model with its own arguments: blendful sixth, then
+    lat_smooth_seconds as a keyword. The large model runs stock's function, whose sixth is lat_smooth_seconds:
+    blendful's partial once reached smooth_value() there and modeld died once the truck moved. Stock's must get
+    modeld_v2's first five, then the smoothing time, and never blendful.
     """
     from openpilot.sunnypilot.modeld_v2.modeld import ModelState
     names = [name for name in inspect.signature(ModelState.get_action_from_model).parameters if name != 'self']
-    assert names[5] == 'blendful'
+    assert names[5] == 'blendful' and names[-1] == 'lat_smooth_seconds'
     # the adapter reads prev_action's curvature and compares v_ego with the
     # lateral speed floor, so those two are real
     positional = [object(), mock.Mock(desiredCurvature=0.0), object(), object(), 10.0]
     for blendful in (None, lambda curvature: 0.0):
-      with mock.patch('openpilot.selfdrive.modeld.modeld.get_action_from_model') as stock:
-        stock.return_value = mock.Mock(desiredCurvature=0.0)
-        action = jetlink_adapter.adapter().action_function()
-        action(*positional, blendful)
-      args, kwargs = stock.call_args
-      assert list(args) == positional and kwargs == {}
+      for smooth, expected in ((None, 0.0), (0.25, 0.25)):
+        with mock.patch('openpilot.selfdrive.modeld.modeld.get_action_from_model') as stock:
+          stock.return_value = mock.Mock(desiredCurvature=0.0)
+          action = jetlink_adapter.adapter().action_function()
+          action(*positional, blendful, lat_smooth_seconds=smooth)
+        args, kwargs = stock.call_args
+        assert list(args) == positional + [expected] and kwargs == {}
 
   def test_blendful_nudges_the_large_models_curvature_before_smoothing(self):
     """With the large model driving, Blendful was dropped. Its nudge now goes on
@@ -67,11 +68,18 @@ class TestJetlinkSeam(GuardedTest, OpenpilotTestCase):
     assert np.isclose(nudged.desiredAcceleration, expected.desiredAcceleration)
 
     with mock.patch.object(stock_modeld, 'LAT_SMOOTH_SECONDS', 0.5):
-      raw = stock_modeld.get_action_from_model(*args)
+      raw = stock_modeld.get_action_from_model(*args, 0.5)
       smoothed = action(*args, lambda curvature: 0.001)
       alpha = 1 - np.exp(-0.05 / 0.5)
       raw_curvature = (raw.desiredCurvature - (1 - alpha) * 0.001) / alpha
       assert np.isclose(smoothed.desiredCurvature, alpha * (raw_curvature + 0.001) + (1 - alpha) * 0.001)
+
+    # modeld_v2's crawl smoothing time comes in as lat_smooth_seconds and is used the same way
+    raw = stock_modeld.get_action_from_model(*args, 0.5)
+    smoothed = action(*args, lambda curvature: 0.001, lat_smooth_seconds=0.5)
+    alpha = 1 - np.exp(-0.05 / 0.5)
+    raw_curvature = (raw.desiredCurvature - (1 - alpha) * 0.001) / alpha
+    assert np.isclose(smoothed.desiredCurvature, alpha * (raw_curvature + 0.001) + (1 - alpha) * 0.001)
 
     crawling = action(output, prev, 0.2, 0.3, 0.1, lambda curvature: 0.01)
     assert np.isclose(crawling.desiredCurvature, 0.001)  # below MIN_LAT_CONTROL_SPEED the wheel holds, nudge or not

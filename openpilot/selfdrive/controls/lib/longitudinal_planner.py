@@ -59,6 +59,7 @@ def limit_accel_in_turns(v_ego, angle_steers, CP):
   return math.sqrt(max(a_total_max ** 2 - a_y ** 2, 0.))
 
 
+# max_accel / min_accel are AP's: the turn-aware cap under legacy speed control and the speed-cap floor.
 def get_cruise_accel(v_cruise, v_ego, a_cruise_prev, a_target_prev, dt, max_accel=ACCEL_MAX, min_accel=A_CRUISE_MIN):
   # fork: keeps the 1 s smoothing on the measured speed error. Upstream #39589 drops the smoothing and uses the planner's
   # predicted speed, but that changes the eases and floors our cruise ramp is tested on and ran further past the set speed in
