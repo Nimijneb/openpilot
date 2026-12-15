@@ -16,7 +16,7 @@ from openpilot.sunnypilot.selfdrive.controls.lib.e2e_alerts_helper import E2EAle
 from openpilot.sunnypilot.selfdrive.controls.lib.smart_cruise_control.smart_cruise_control import SmartCruiseControl
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_assist import SpeedLimitAssist
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_resolver import SpeedLimitResolver, RIVIAN_MIN_LIMIT, \
-  RIVIAN_ADVISORY_RATIO
+  RIVIAN_ADVISORY_RATIO, RIVIAN_LIMIT_RELEASE_TIME
 from openpilot.sunnypilot.selfdrive.controls.lib.stop_hold import StopHold
 from openpilot.sunnypilot.selfdrive.selfdrived.events import EventsSP
 from openpilot.sunnypilot.models.helpers import get_active_bundle
@@ -44,7 +44,8 @@ class LongitudinalPlannerSP:
     # a Rivian's "car" limit is a sign its camera read, which may be newer than the map
     rivian = CP.brand == 'rivian'
     self.resolver = SpeedLimitResolver(camera_over_map=rivian, min_limit=RIVIAN_MIN_LIMIT if rivian else 0.,
-                                       advisory_ratio=RIVIAN_ADVISORY_RATIO if rivian else 0.)
+                                       advisory_ratio=RIVIAN_ADVISORY_RATIO if rivian else 0.,
+                                       limit_release_time=RIVIAN_LIMIT_RELEASE_TIME if rivian else 0.)
     self.sla = SpeedLimitAssist(CP, CP_SP)
     self.generation = int(model_bundle.generation) if (model_bundle := get_active_bundle()) else None
     self.source = LongitudinalPlanSource.cruise

@@ -40,6 +40,10 @@ RIVIAN_MIN_LIMIT = 5. * CV.MPH_TO_MS - 0.1
 # the map agrees with it. Only the map is compared with, never an earlier camera reading, so an unmapped road still
 # takes every sign. A sign already overriding the map is left to CAMERA_OVERRIDE_MAP_CHANGE_TIME.
 RIVIAN_ADVISORY_RATIO = 0.5
+# Fork (from GeoventurePilot): the last limit is let go this long after the limit stops (no map limit and no camera reading
+# either), so a stale one, e.g. a town limit carried onto an unmapped 60 road, stops capping the truck and the stalk's own
+# set speed applies again. A camera reading still held (a long work zone) is a limit, so it never starts this clock.
+RIVIAN_LIMIT_RELEASE_TIME = 10.  # s
 ALL_SOURCES = tuple(SpeedLimitSource.schema.enumerants.values())
 
 
@@ -55,12 +59,15 @@ class SpeedLimitResolver:
   source: custom.LongitudinalPlanSP.SpeedLimit.Source
   speed_limit_offset: float
 
-  def __init__(self, camera_over_map: bool = False, min_limit: float = 0., advisory_ratio: float = 0.):
+  def __init__(self, camera_over_map: bool = False, min_limit: float = 0., advisory_ratio: float = 0.,
+               limit_release_time: float = 0.):
     self.params = Params()
     self.frame = -1
     self.camera_over_map = camera_over_map
     self.min_limit = min_limit  # m/s, limits below this are ignored
     self.advisory_ratio = advisory_ratio  # camera readings below this fraction of the map limit are ignored, 0 = off
+    self.limit_release_time = limit_release_time  # s with no limit before the last one is let go, 0 = never
+    self._no_limit_frames = 0
     self._posted_map_limit = 0.  # the map's limit where the car is now, not one ahead
     self._ignored_car_limit = 0.  # the camera reading being ignored as too far under the map, 0 if none
     self._override_limit = 0.  # the camera limit overriding the map, 0 if none
@@ -113,6 +120,12 @@ class SpeedLimitResolver:
     if self.speed_limit > 0.:
       self.speed_limit_last = self.speed_limit
       self.speed_limit_final_last = self.speed_limit_final
+      self._no_limit_frames = 0
+    else:
+      self._no_limit_frames += 1
+      if self.limit_release_time > 0. and self._no_limit_frames * DT_MDL >= self.limit_release_time:
+        self.speed_limit_last = 0.
+        self.speed_limit_final_last = 0.
 
   @property
   def speed_limit_valid(self) -> bool:

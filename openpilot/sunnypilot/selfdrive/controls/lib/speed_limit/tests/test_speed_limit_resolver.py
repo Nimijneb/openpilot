@@ -16,7 +16,8 @@ from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit import LIMIT_MAX_MA
   LIMIT_APPROACH_DECEL, LIMIT_APPROACH_MARGIN
 
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_resolver import SpeedLimitResolver, ALL_SOURCES, \
-  RIVIAN_MIN_LIMIT, CAMERA_OVERRIDE_MAP_CHANGE_TIME, RIVIAN_ADVISORY_RATIO
+  RIVIAN_MIN_LIMIT, CAMERA_OVERRIDE_MAP_CHANGE_TIME, RIVIAN_ADVISORY_RATIO, \
+  RIVIAN_LIMIT_RELEASE_TIME
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.common import Policy
 from openpilot.common.test import OpenpilotTestCase
 
@@ -310,6 +311,23 @@ class TestCameraOverMap(OpenpilotTestCase):
     assert self._drive(mocker, 65, 75, resolver=resolver) == 75
 
 
+def drive_frame(mocker, resolver, camera, map_limit, ahead=0):
+  """One frame with these limits in mph (0 is none) at 33 mph; returns the limit resolved, in mph."""
+  values = {
+    'carStateSP': create_mock({'speedLimit': camera * CV.MPH_TO_MS}, mocker),
+    'liveMapDataSP': create_mock({
+      'speedLimit': map_limit * CV.MPH_TO_MS, 'speedLimitValid': map_limit > 0,
+      'speedLimitAhead': ahead * CV.MPH_TO_MS, 'speedLimitAheadValid': ahead > 0, 'speedLimitAheadDistance': 40.,
+    }, mocker),
+    'gpsLocation': create_mock({}, mocker),
+  }
+  sm = mocker.MagicMock()
+  sm.recv_time = {'gpsLocation': time.monotonic()}
+  sm.__getitem__.side_effect = lambda key: values[key]
+  resolver.update(33. * CV.MPH_TO_MS, sm)
+  return round(resolver.speed_limit * CV.MS_TO_MPH)
+
+
 class TestMinLimit(OpenpilotTestCase):
   """On a Rivian, a map or camera limit under 5 mph is treated as no limit."""
 
@@ -320,21 +338,7 @@ class TestMinLimit(OpenpilotTestCase):
     self.resolver.update_params = lambda: None
 
   def _drive(self, mocker, camera, map_limit, ahead=0, resolver=None):
-    """One frame with these limits in mph (0 is none) at 33 mph; returns the limit resolved, in mph."""
-    resolver = resolver or self.resolver
-    values = {
-      'carStateSP': create_mock({'speedLimit': camera * CV.MPH_TO_MS}, mocker),
-      'liveMapDataSP': create_mock({
-        'speedLimit': map_limit * CV.MPH_TO_MS, 'speedLimitValid': map_limit > 0,
-        'speedLimitAhead': ahead * CV.MPH_TO_MS, 'speedLimitAheadValid': ahead > 0, 'speedLimitAheadDistance': 40.,
-      }, mocker),
-      'gpsLocation': create_mock({}, mocker),
-    }
-    sm = mocker.MagicMock()
-    sm.recv_time = {'gpsLocation': time.monotonic()}
-    sm.__getitem__.side_effect = lambda key: values[key]
-    resolver.update(33. * CV.MPH_TO_MS, sm)
-    return round(resolver.speed_limit * CV.MS_TO_MPH)
+    return drive_frame(mocker, resolver or self.resolver, camera, map_limit, ahead)
 
   def test_a_tiny_limit_ahead_is_not_handed_on(self, mocker):
     assert self._drive(mocker, 0, 45, ahead=4) == 45
@@ -416,6 +420,118 @@ class TestFarUnderMap(TestMinLimit):
     self.resolver.advisory_ratio = 0.
     assert self._drive(mocker, 15, 45) == 45  # too far under for the camera to override the map anyway
     assert self._drive(mocker, 15, 0) == 15
+
+
+class TestFarUnderMap(TestMinLimit):
+  """On a Rivian, a camera reading under half the posted map limit is ignored."""
+
+  def setup_method(self):
+    TestMinLimit.openpilot_setup_method(self)  # OpenpilotTestCase renames setup_method, so super() can't reach it
+    self.resolver.advisory_ratio = RIVIAN_ADVISORY_RATIO
+
+  def test_the_12_13_drive(self, mocker):
+    # a held camera 15 meets a map 45 with 4 ahead: the 15 stays ignored once the lookup goes blank
+    assert self._drive(mocker, 15, 45, ahead=4) == 45
+    assert self._drive(mocker, 15, 0, ahead=4) == 0
+
+  def test_exactly_half_is_kept(self, mocker):
+    assert self._drive(mocker, 15, 30) == 15
+    assert self._drive(mocker, 15, 0) == 15
+
+  def test_an_unmapped_road_takes_any_drop(self, mocker):
+    assert self._drive(mocker, 55, 0) == 55
+    assert self._drive(mocker, 25, 0) == 25
+
+  def test_another_reading_ends_it(self, mocker):
+    assert self._drive(mocker, 15, 45) == 45
+    assert self._drive(mocker, 35, 0) == 35
+    assert self._drive(mocker, 15, 0) == 15
+
+  def test_a_cleared_reading_ends_it(self, mocker):
+    assert self._drive(mocker, 15, 45) == 45
+    assert self._drive(mocker, 0, 0) == 0
+    assert self._drive(mocker, 15, 0) == 15
+
+  def test_the_map_agreeing_ends_it(self, mocker):
+    assert self._drive(mocker, 25, 55) == 55
+    assert self._drive(mocker, 25, 25) == 25
+    assert self._drive(mocker, 25, 0) == 25
+
+  def test_a_brief_wrong_map_match_does_not_end_an_override(self, mocker):
+    assert self._drive(mocker, 30, 45) == 30
+    assert self._drive(mocker, 30, 75) == 30
+    assert self._drive(mocker, 30, 45) == 30
+
+  def test_a_lasting_higher_map_limit_does(self, mocker):
+    assert self._drive(mocker, 30, 45) == 30
+    for _ in range(int(CAMERA_OVERRIDE_MAP_CHANGE_TIME / DT_MDL) + 2):
+      limit = self._drive(mocker, 30, 75)
+    assert limit == 75
+    assert self._drive(mocker, 30, 0) == 0
+
+  def test_off_unless_asked_for(self, mocker):
+    self.resolver.advisory_ratio = 0.
+    assert self._drive(mocker, 15, 45) == 45  # too far under for the camera to override the map anyway
+    assert self._drive(mocker, 15, 0) == 15
+
+
+def _frames(seconds):
+  return int(seconds / DT_MDL)
+
+
+class TestLimitRelease(OpenpilotTestCase):
+  """On a Rivian, the last limit is let go once nothing gives a limit for RIVIAN_LIMIT_RELEASE_TIME."""
+
+  def setup_method(self):
+    self.resolver = SpeedLimitResolver(camera_over_map=True, limit_release_time=RIVIAN_LIMIT_RELEASE_TIME)
+    self.resolver.policy = Policy.map_data_priority
+    self.resolver.offset_type = 2  # percentage
+    self.resolver.offset_value = 10
+    self.resolver.update_params = lambda: None
+
+  def _hold(self, mocker, seconds, camera, map_limit):
+    for _ in range(_frames(seconds)):
+      limit = drive_frame(mocker, self.resolver, camera, map_limit)
+    return limit
+
+  def test_a_stale_limit_is_let_go(self, mocker):
+    assert self._hold(mocker, 1, 0, 60) == 60
+    assert self._hold(mocker, RIVIAN_LIMIT_RELEASE_TIME - 1, 0, 0) == 0
+    assert self.resolver.speed_limit_last_valid and self.resolver.speed_limit_final_last > 0.  # still held
+    self._hold(mocker, 2, 0, 0)
+    assert not self.resolver.speed_limit_last_valid and self.resolver.speed_limit_final_last == 0.
+
+  def test_a_short_gap_keeps_it(self, mocker):
+    assert self._hold(mocker, 1, 0, 60) == 60
+    self._hold(mocker, 5, 0, 0)
+    assert self._hold(mocker, 1, 0, 60) == 60
+    self._hold(mocker, 5, 0, 0)  # the clock started over when the limit came back
+    assert self.resolver.speed_limit_last_valid
+
+  def test_a_held_camera_reading_never_starts_the_clock(self, mocker):
+    # a long work zone: the camera's reading stays posted long after the sign, with the map blank
+    assert self._hold(mocker, 1, 65, 0) == 65
+    assert self._hold(mocker, 3 * RIVIAN_LIMIT_RELEASE_TIME, 65, 0) == 65
+    assert self.resolver.speed_limit_last_valid
+
+  def test_a_work_zone_override_holds(self, mocker):
+    assert self._hold(mocker, 1, 65, 75) == 65  # camera 65 under the map's 75
+    assert self._hold(mocker, 3 * RIVIAN_LIMIT_RELEASE_TIME, 65, 75) == 65
+    assert self.resolver.speed_limit_last_valid
+
+  def test_a_new_limit_applies_after_the_release(self, mocker):
+    assert self._hold(mocker, 1, 0, 60) == 60
+    self._hold(mocker, RIVIAN_LIMIT_RELEASE_TIME + 1, 0, 0)
+    assert not self.resolver.speed_limit_last_valid
+    assert self._hold(mocker, 1, 0, 45) == 45
+    assert self.resolver.speed_limit_last_valid
+    assert round(self.resolver.speed_limit_final_last * CV.MS_TO_MPH) == 49  # 45 + 10%, rounded down
+
+  def test_kept_forever_unless_asked_for(self, mocker):
+    self.resolver.limit_release_time = 0.
+    assert self._hold(mocker, 1, 0, 60) == 60
+    self._hold(mocker, 5 * RIVIAN_LIMIT_RELEASE_TIME, 0, 0)
+    assert self.resolver.speed_limit_last_valid
 
 
 def approach_speed_distance(v_target, v_ego):
