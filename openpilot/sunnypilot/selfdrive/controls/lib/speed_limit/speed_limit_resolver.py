@@ -16,6 +16,7 @@ from openpilot.common.realtime import DT_MDL
 from openpilot.sunnypilot import PARAMS_UPDATE_PERIOD, get_sanitize_int_param
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit import LIMIT_MAX_MAP_DATA_AGE, approach_speed
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.common import Policy, OffsetType
+from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.custom_offset import load_increments, offset_for, table_limits
 
 SpeedLimitSource = custom.LongitudinalPlanSP.SpeedLimit.Source
 
@@ -107,6 +108,7 @@ class SpeedLimitResolver:
       self.params
     )
     self.offset_value = self.params.get("SpeedLimitValueOffset", return_default=True)
+    self.custom_offset_increments = load_increments(self.params, self.is_metric) if self.offset_type == OffsetType.custom else []
 
     self.speed_limit = 0.
     self.speed_limit_last = 0.
@@ -141,6 +143,8 @@ class SpeedLimitResolver:
       self.is_metric = self.params.get_bool("IsMetric")
       self.offset_type = self.params.get("SpeedLimitOffsetType", return_default=True)
       self.offset_value = self.params.get("SpeedLimitValueOffset", return_default=True)
+      if self.offset_type == OffsetType.custom:
+        self.custom_offset_increments = load_increments(self.params, self.is_metric)
 
   def _get_speed_limit_offset(self) -> float:
     if self.offset_type == OffsetType.off:
@@ -149,6 +153,11 @@ class SpeedLimitResolver:
       return float(self.offset_value * (CV.KPH_TO_MS if self.is_metric else CV.MPH_TO_MS))
     elif self.offset_type == OffsetType.percentage:
       return float(self.offset_value * 0.01 * self.speed_limit)
+    elif self.offset_type == OffsetType.custom:
+      # AdventurePilot 41fc1dbe: a drive-at speed per common limit; rounded down by _rounded_down_offset like the others
+      to_display = CV.MS_TO_KPH if self.is_metric else CV.MS_TO_MPH
+      offset = offset_for(self.speed_limit * to_display, self.custom_offset_increments, table_limits(self.is_metric))
+      return float(offset / to_display)
     else:
       raise NotImplementedError("Offset not supported")
 
