@@ -62,6 +62,12 @@ def _percent_label(v: int) -> str:
   return f"{v}%"
 
 
+def _speed_boost_label(v: int) -> str:
+  if v == 0:
+    return tr("Off")
+  return f"+{v}%"
+
+
 class CruiseLayout(Widget):
   def __init__(self):
     super().__init__()
@@ -106,6 +112,15 @@ class CruiseLayout(Widget):
       description=tr("Lets the car speed up toward the set speed when only the driving model holds it back. " +
                      "Never past the set speed or a lead car. Works above 5 mph."),
       param="SetSpeedAssist")
+    self.speed_boost_option = option_item_sp(
+      title=tr("Model Speed Boost"),
+      description=lambda: tr('The driving model still picks the speed and every slowdown; this makes it cruise that much faster than it would on its own. Your set speed stays the maximum. The boost builds up over a few seconds above {speed}, eases off ahead of curves and slowdowns, and drops right away for a car ahead or a stop. Off with Legacy (Chill) Speed Control. Can be changed while driving.').format(speed="30 km/h" if ui_state.is_metric else "20 mph"),  # noqa: E501
+      param="ModelSpeedBoost",
+      min_value=0,
+      max_value=20,
+      value_change_step=5,
+      label_callback=_speed_boost_label,
+      inline=True)
 
     self.custom_acc_toggle = toggle_item_sp(
       title=tr("Custom ACC Speed Increments"),
@@ -246,6 +261,7 @@ class CruiseLayout(Widget):
       self.curve_speed_toggle,
       self.model_controls_speed_toggle,
       self.set_speed_assist_toggle,
+      self.speed_boost_option,
       self.custom_acc_toggle,
       self.custom_acc_short_increment,
       self.custom_acc_long_increment,
@@ -325,6 +341,9 @@ class CruiseLayout(Widget):
         self.set_speed_assist_toggle.action_item.set_enabled(has_long)
         self.following_time_offset.action_item.set_enabled(has_long and ui_state.is_offroad())
         self.model_controls_speed_toggle.action_item.set_enabled(has_long and ui_state.is_offroad())
+        model_speed = has_long and not ui_state.params.get_bool("LegacySpeedControl")
+        self.speed_boost_option.set_visible(model_speed)
+        self.speed_boost_option.action_item.set_enabled(model_speed)
         self.stop_distance_option.action_item.set_enabled(has_long and ui_state.is_offroad())
         self.stop_distance_personality.action_item.set_enabled(has_long and ui_state.is_offroad())
         self.lead_sensitivity_toggle.action_item.set_enabled(has_long)
@@ -353,6 +372,8 @@ class CruiseLayout(Widget):
         self.set_speed_assist_toggle.action_item.set_enabled(False)
         self.following_time_offset.action_item.set_enabled(False)
         self.model_controls_speed_toggle.action_item.set_enabled(False)
+        self.speed_boost_option.set_visible(False)
+        self.speed_boost_option.action_item.set_enabled(False)
         self.stop_distance_option.action_item.set_enabled(False)
         self.stop_distance_personality.action_item.set_enabled(False)
         self.live_speed_correction_toggle.action_item.set_enabled(False)
@@ -396,6 +417,8 @@ class CruiseLayout(Widget):
       self.following_time_offset.action_item.set_enabled(False)
       self.model_controls_speed_toggle.action_item.set_enabled(False)
       self.set_speed_assist_toggle.action_item.set_enabled(False)
+      self.speed_boost_option.set_visible(False)
+      self.speed_boost_option.action_item.set_enabled(False)
       self.stop_distance_option.action_item.set_enabled(False)
       self.stop_distance_personality.action_item.set_enabled(False)
       self.lead_sensitivity_toggle.action_item.set_enabled(False)
