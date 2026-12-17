@@ -4,6 +4,8 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and a number of other contributors.
 This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
+import math
+
 import raylib_nb as rl
 
 from openpilot.common.constants import CV
@@ -27,6 +29,9 @@ from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 
 SLA_ACTIVE_COLOR = rl.Color(0x91, 0x9b, 0x95, 0xff)
+SLA_ADJUSTED_COLOR = rl.Color(0, 0xff, 0, 0xff)
+ADJUSTED_BOX_GAP = 20
+ADJUSTED_BOX_HEIGHT = 170
 
 
 class HudRendererSP(HudRenderer):
@@ -139,6 +144,53 @@ class HudRendererSP(HudRenderer):
       0,
       set_speed_color,
     )
+
+    self._draw_adjusted_speed(set_speed_rect, long_override)
+
+  @staticmethod
+  def _assist_replaces_set_speed() -> bool:
+    """Fork: on a stock-harness Rivian with openpilot longitudinal, the stalk set speed (MAX) is frozen at engagement and is
+    only a fallback: while there is a limit, Speed Limit Assist's target is the speed driven, above or below MAX (see the
+    sunnypilot longitudinal planner). The comma four's set speed chip shows that target the same way."""
+    CP, CP_SP = ui_state.CP, getattr(ui_state, 'CP_SP', None)
+    if CP is None or CP_SP is None or CP.brand != 'rivian' or not CP.openpilotLongitudinalControl:
+      return False
+    return not (CP_SP.flags & 1)  # RivianFlagsSP.LONGITUDINAL_HARNESS_UPGRADE: the set speed is real there
+
+  def _draw_adjusted_speed(self, set_speed_rect: rl.Rectangle, long_override: bool) -> None:
+    """Under MAX: the speed Speed Limit Assist is holding the vehicle to (AdventurePilot issue #23). Upstream of this fork it
+    shows only while that is below the set speed. Fork: on a stock-harness Rivian it shows whenever Assist is driving, since
+    there Assist's target replaces the set speed, and it is rounded down to a whole unit like the comma four's chip."""
+    assist = ui_state.sm['longitudinalPlanSP'].speedLimit.assist
+    if not (self.is_cruise_set and assist.active):
+      return
+    adjusted = assist.vTarget * self.speed_conv
+    if self._assist_replaces_set_speed():
+      if not (0. < assist.vTarget < 250 / 3.6):  # 255 is Assist's "no target"
+        return
+      adjusted = math.floor(adjusted + 0.01)
+    elif not (0. < adjusted < self.set_speed - 0.5):
+      return
+
+    rect = rl.Rectangle(set_speed_rect.x, set_speed_rect.y + set_speed_rect.height + ADJUSTED_BOX_GAP,
+                        set_speed_rect.width, ADJUSTED_BOX_HEIGHT)
+    rl.draw_rectangle_rounded(rect, 0.35, 10, COLORS.BLACK_TRANSLUCENT)
+    rl.draw_rectangle_rounded_lines_ex(rect, 0.35, 10, 6, COLORS.BORDER_TRANSLUCENT)
+
+    title = tr("ADJUSTED")
+    title_size = 32
+    while title_size > 20 and measure_text_cached(self._font_semi_bold, title, title_size).x > rect.width - 24:
+      title_size -= 2
+    title_width = measure_text_cached(self._font_semi_bold, title, title_size).x
+    title_color = SLA_ACTIVE_COLOR if long_override else rl.Color(0x80, 0xd8, 0xa6, 0xff)
+    rl.draw_text_ex(self._font_semi_bold, title, rl.Vector2(rect.x + (rect.width - title_width) / 2, rect.y + 24), title_size, 0,
+                    title_color)
+
+    value = str(round(adjusted))
+    value_width = measure_text_cached(self._font_bold, value, FONT_SIZES.set_speed).x
+    value_color = SLA_ACTIVE_COLOR if long_override else SLA_ADJUSTED_COLOR
+    rl.draw_text_ex(self._font_bold, value, rl.Vector2(rect.x + (rect.width - value_width) / 2, rect.y + 62), FONT_SIZES.set_speed, 0,
+                    value_color)
 
   def user_interacting(self) -> bool:
     # the road view skips its own tap action (the sidebar) while the steering-mode wheel or the MAX box is pressed

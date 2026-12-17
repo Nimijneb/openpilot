@@ -4,6 +4,7 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and a number of other contributors.
 This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
+import math
 import random
 import time
 
@@ -328,6 +329,9 @@ def drive_frame(mocker, resolver, camera, map_limit, ahead=0):
   return round(resolver.speed_limit * CV.MS_TO_MPH)
 
 
+KPH = 1 / 3.6
+
+
 class TestMinLimit(OpenpilotTestCase):
   """On a Rivian, a map or camera limit under 5 mph is treated as no limit."""
 
@@ -537,3 +541,23 @@ class TestLimitRelease(OpenpilotTestCase):
 def approach_speed_distance(v_target, v_ego):
   """Distance ahead at which approach_speed() equals v_ego."""
   return (v_ego ** 2 - v_target ** 2) / (2. * LIMIT_APPROACH_DECEL) + v_ego * LIMIT_APPROACH_LAG + LIMIT_APPROACH_MARGIN
+
+
+class TestCustomOffsetInResolver(OpenpilotTestCase):
+  def test_custom_offset_applied_in_display_units(self, mocker):
+    resolver = SpeedLimitResolver()
+    resolver.policy = Policy.map_data_only
+    resolver.is_metric = True
+    resolver.offset_type = 3
+    resolver.custom_offset_increments = [0.] * 4 + [6., 7., 8., 9., 10., 11., 12., 13., 14., 15.]  # 20-50 km/h: none, then +6 up
+    resolver.frame = 1
+    sm_mock = setup_sm_mock(mocker)
+    sm_mock.recv_time = {'gpsLocation': time.monotonic() - 0.5, 'gpsLocationExternal': time.monotonic() - 0.5}
+    lmd = sm_mock['liveMapDataSP']
+    lmd.speedLimit, lmd.speedLimitValid = 80 * KPH, True
+    resolver.update(20., sm_mock)
+    assert math.isclose(resolver.speed_limit_final, 88 * KPH)
+    lmd.speedLimit = 55 * KPH  # halfway between +0 at 50 and +6 at 60
+    resolver.frame = 1
+    resolver.update(20., sm_mock)
+    assert math.isclose(resolver.speed_limit_final, 58 * KPH)
