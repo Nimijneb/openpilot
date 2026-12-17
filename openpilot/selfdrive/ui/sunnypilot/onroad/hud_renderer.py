@@ -4,6 +4,8 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and a number of other contributors.
 This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
+import math
+
 import raylib_nb as rl
 
 from openpilot.common.constants import CV
@@ -145,14 +147,29 @@ class HudRendererSP(HudRenderer):
 
     self._draw_adjusted_speed(set_speed_rect, long_override)
 
+  @staticmethod
+  def _assist_replaces_set_speed() -> bool:
+    """Fork: on a stock-harness Rivian with openpilot longitudinal, the stalk set speed (MAX) is frozen at engagement and is
+    only a fallback: while there is a limit, Speed Limit Assist's target is the speed driven, above or below MAX (see the
+    sunnypilot longitudinal planner). The comma four's set speed chip shows that target the same way."""
+    CP, CP_SP = ui_state.CP, getattr(ui_state, 'CP_SP', None)
+    if CP is None or CP_SP is None or CP.brand != 'rivian' or not CP.openpilotLongitudinalControl:
+      return False
+    return not (CP_SP.flags & 1)  # RivianFlagsSP.LONGITUDINAL_HARNESS_UPGRADE: the set speed is real there
+
   def _draw_adjusted_speed(self, set_speed_rect: rl.Rectangle, long_override: bool) -> None:
-    """Under MAX: the speed Speed Limit Assist is holding the vehicle to, when that is below the set speed (issue #23).
-    Hidden otherwise, so it only appears while Assist is actually lowering the speed."""
+    """Under MAX: the speed Speed Limit Assist is holding the vehicle to (AdventurePilot issue #23). Upstream of this fork it
+    shows only while that is below the set speed. Fork: on a stock-harness Rivian it shows whenever Assist is driving, since
+    there Assist's target replaces the set speed, and it is rounded down to a whole unit like the comma four's chip."""
     assist = ui_state.sm['longitudinalPlanSP'].speedLimit.assist
     if not (self.is_cruise_set and assist.active):
       return
     adjusted = assist.vTarget * self.speed_conv
-    if not (0. < adjusted < self.set_speed - 0.5):
+    if self._assist_replaces_set_speed():
+      if not (0. < assist.vTarget < 250 / 3.6):  # 255 is Assist's "no target"
+        return
+      adjusted = math.floor(adjusted + 0.01)
+    elif not (0. < adjusted < self.set_speed - 0.5):
       return
 
     rect = rl.Rectangle(set_speed_rect.x, set_speed_rect.y + set_speed_rect.height + ADJUSTED_BOX_GAP,

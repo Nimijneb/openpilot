@@ -75,3 +75,39 @@ def test_shown_while_assist_lowers_the_speed(draw):
 ])
 def test_hidden_otherwise(draw, kwargs):
   assert draw(**kwargs) == []
+
+
+# Fork: on a stock-harness Rivian with openpilot longitudinal, Assist's target replaces the stalk set speed, so the box
+# shows whatever Assist is driving at, above or below MAX, rounded down to a whole unit.
+@pytest.fixture
+def stock_harness_rivian(monkeypatch):
+  def _set(flags=0):
+    monkeypatch.setattr(ui_state, "CP", SimpleNamespace(brand="rivian", openpilotLongitudinalControl=True), raising=False)
+    monkeypatch.setattr(ui_state, "CP_SP", SimpleNamespace(flags=flags), raising=False)
+  return _set
+
+
+def test_rivian_stock_harness_shows_target_above_max(draw, stock_harness_rivian):
+  stock_harness_rivian()
+  assert draw(v_target_kph=104.6, set_speed=90.) == ["ADJUSTED", "104"]
+
+
+def test_rivian_stock_harness_shows_target_below_max(draw, stock_harness_rivian):
+  stock_harness_rivian()
+  assert draw(v_target_kph=63., set_speed=90.) == ["ADJUSTED", "63"]
+
+
+@pytest.mark.parametrize("kwargs", [
+  {"active": False},
+  {"cruise_set": False},
+  {"v_target_kph": 255. * 3.6},  # Assist's "no target" value (255 m/s)
+])
+def test_rivian_stock_harness_hidden_otherwise(draw, stock_harness_rivian, kwargs):
+  stock_harness_rivian()
+  assert draw(**kwargs) == []
+
+
+def test_rivian_long_harness_keeps_upstream_rule(draw, stock_harness_rivian):
+  stock_harness_rivian(flags=1)  # RivianFlagsSP.LONGITUDINAL_HARNESS_UPGRADE: the set speed is real
+  assert draw(v_target_kph=104., set_speed=90.) == []
+  assert draw(v_target_kph=63., set_speed=90.) == ["ADJUSTED", "63"]
