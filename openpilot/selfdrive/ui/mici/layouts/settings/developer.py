@@ -10,6 +10,7 @@ from openpilot.system.ui.lib.application import gui_app
 from openpilot.selfdrive.ui.layouts.settings.common import restart_needed_callback
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.widgets.ssh_key import SshKeyFetcher
+from openpilot.selfdrive.ui.mici.widgets.rivian_login import RivianLoginButtonMici
 
 
 class AlphaLongConfirmPage(NavScroller):
@@ -105,6 +106,8 @@ class DeveloperLayoutMici(NavScroller):
     except UnknownKeyName:
       self._opview_toggle = None
 
+    self._rivian_login = RivianLoginButtonMici()
+
     self._scroller.add_widgets([
       self._adb_toggle,
       self._ssh_toggle,
@@ -116,6 +119,7 @@ class DeveloperLayoutMici(NavScroller):
       self._alpha_long_toggle,
       self._debug_mode_toggle,
       self._navigation_toggle,
+      self._rivian_login,
     ] + ([self._opview_toggle] if self._opview_toggle is not None else []))
 
     # Toggle lists
