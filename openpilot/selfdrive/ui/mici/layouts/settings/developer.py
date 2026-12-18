@@ -99,11 +99,11 @@ class DeveloperLayoutMici(NavScroller):
                                               toggle_callback=lambda checked: (gui_app.set_show_touches(checked), gui_app.set_show_fps(checked)),
                                               description="Show touch locations and the UI frame rate.")
 
-    # lets the opview app on the local network show the road camera and driving display;
+    # lets the RiView app on the local network show the road camera and driving display;
     # takes effect the next time the car is turned on
     # (left out on a prebuilt whose params library does not know the setting yet, and RiView with it)
     try:
-      self._opview_toggle = BigParamControl("opview streaming", "OpviewEnabled")
+      self._opview_toggle = BigParamControl("riview streaming", "OpviewEnabled")
     except UnknownKeyName:
       self._opview_toggle = None
     self._riview_btn = BigButton("riview on\nyour phone", "scan to open", gui_app.texture("icons_mici/settings/device/phone.png", 85, 64))
