@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 
 import re
-import socket
 import time
 import argparse
 import asyncio
@@ -15,6 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 from typing import Any
 
+from openpilot.system.webrtc.opview_web import local_ip
 from openpilot.system.webrtc.device.bitrate import LivestreamBitrateController
 from openpilot.system.webrtc.device.messaging import CerealIncomingMessageProxy, CerealOutgoingMessageProxy, DynamicPubMaster
 from openpilot.system.webrtc.device.opview import (OpviewOutgoingMessageProxy, avoid_keyframe_request_deadlock,  # noqa: F401
@@ -34,17 +34,6 @@ def _ice_candidates(sdp: str) -> list[str]:
 
 # socket trick: route lookup for 8.8.8.8 (nothing is sent or actually connected to)
 # return the source interfaces IP which is the default interface of the device
-def _default_route_ip() -> str | None:
-  s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-  try:
-    s.connect(("8.8.8.8", 53))  # selects a route, sends nothing
-    return s.getsockname()[0]
-  except OSError:
-    return None
-  finally:
-    s.close()
-
-
 # RTP header extension asking the viewer for no playout delay: each frame is shown as soon as it is decoded
 PLAYOUT_DELAY_URI = "http://www.webrtc.org/experiments/rtp-hdrext/playout-delay"
 
@@ -81,7 +70,7 @@ class StreamSession:
     bridge_services_in = incoming_services(body.bridge_services_in, self.opview)
     self.is_body = "testJoystick" in bridge_services_in
 
-    builder = WebRTCAnswerBuilder(body.sdp, bind_address=_default_route_ip())
+    builder = WebRTCAnswerBuilder(body.sdp, bind_address=local_ip())
     self.offer_sdp = body.sdp
 
     # create video tracks and add to sdp
