@@ -14,6 +14,7 @@ from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
 from opendbc.sunnypilot.car.rivian.values import RivianFlagsSP
 from openpilot.sunnypilot.selfdrive.controls.lib.e2e_alerts_helper import E2EAlertsHelper
+from openpilot.sunnypilot.selfdrive.controls.lib.follow_buffer import FollowBuffer
 from openpilot.sunnypilot.selfdrive.controls.lib.smart_cruise_control.smart_cruise_control import SmartCruiseControl
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_assist import SpeedLimitAssist
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_resolver import SpeedLimitResolver, RIVIAN_MIN_LIMIT, \
@@ -56,6 +57,7 @@ class LongitudinalPlannerSP:
     self.output_v_target = 0.
     self.output_a_target = 0.
     self.stop_hold = StopHold()
+    self.follow_buffer = FollowBuffer()  # Closer Following Gap (EVPilot), off by default
 
     self.live_speed_correction = False
     self.cruise_speed_offset_ms = 0.0
@@ -174,6 +176,8 @@ class LongitudinalPlannerSP:
 
     self.events_sp.clear()
     self.e2e_alerts_helper.update(sm, self.events_sp)
+    # the last plan's speeds pick the buffer at each node, so a planned stop gets the stop gap
+    self.mpc.follow_buffer_removed = self.follow_buffer.update(self.mpc.x_sol[:, 1])
     if self.live_speed_correction:
       self._update_speed_learner(sm)
 

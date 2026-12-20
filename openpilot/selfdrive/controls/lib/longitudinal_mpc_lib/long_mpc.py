@@ -233,6 +233,8 @@ class LongitudinalMpc:
     # one that moves while driving: it is the cruise target this used to read from a v_cruise argument
     # that upstream removed when the cruise obstacle left the MPC.
     self.stop_distance = STOP_DISTANCE
+    # Closer Following Gap (EVPilot 7661769): metres taken off STOP_DISTANCE per node, set from the sunnypilot planner
+    self.follow_buffer_removed = np.zeros(N+1)
     self.personality_linked = False
     self.v_cruise_for_stop_gate = 0.0
 
@@ -370,6 +372,9 @@ class LongitudinalMpc:
     else:
       effective_stop = STOP_DISTANCE
     adjustment = STOP_DISTANCE - effective_stop
+    # Closer Following Gap removes buffer per node of the plan; it never stacks on the stop distance setting above:
+    # each node takes whichever of the two removes more, so the gap is never shorter than either one alone.
+    adjustment = np.maximum(adjustment, self.follow_buffer_removed)
 
     lead_0_obstacle = lead_xv_0[:,0] + get_stopped_equivalence_factor(lead_xv_0[:,1]) + adjustment
     lead_1_obstacle = lead_xv_1[:,0] + get_stopped_equivalence_factor(lead_xv_1[:,1]) + adjustment

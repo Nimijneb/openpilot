@@ -189,6 +189,13 @@ class CruiseLayout(Widget):
                      "Relaxed always uses 6.0 m."),
       param="SPStopDistancePersonality")
 
+    self.follow_buffer_toggle = toggle_item_sp(
+      title=tr("Closer Following Gap"),
+      description=tr("openpilot keeps 20 ft on top of the follow time at every speed. With this on, it stops 10 ft behind the car ahead " +
+                     "and the extra gap fades out by 45 mph, so highway following is the plain follow time. " +
+                     "Where Stop Distance is set shorter, the shorter gap is used; the two never add up."),
+      param="FollowBufferReduced")
+
     self.following_time_offset = option_item_sp(
       title=tr("Following Distance Offset"),
       description=tr("Scales the time-gap to the lead car across all personality modes. " +
@@ -296,6 +303,7 @@ class CruiseLayout(Widget):
       self.custom_acc_long_increment,
       self.stop_distance_option,
       self.stop_distance_personality,
+      self.follow_buffer_toggle,
       self.following_time_offset,
       self.live_speed_correction_toggle,
       self.cruise_speed_offset,
@@ -379,6 +387,7 @@ class CruiseLayout(Widget):
           w.action_item.set_enabled(boost_on)
         self.stop_distance_option.action_item.set_enabled(has_long and ui_state.is_offroad())
         self.stop_distance_personality.action_item.set_enabled(has_long and ui_state.is_offroad())
+        self.follow_buffer_toggle.action_item.set_enabled(has_long)
         self.lead_sensitivity_toggle.action_item.set_enabled(has_long)
         self.live_speed_correction_toggle.action_item.set_enabled(has_long and ui_state.is_offroad())
         live_spd = has_long and ui_state.params.get_bool("SPLiveSpeedCorrectionEnabled")
@@ -412,6 +421,7 @@ class CruiseLayout(Widget):
           w.action_item.set_enabled(False)
         self.stop_distance_option.action_item.set_enabled(False)
         self.stop_distance_personality.action_item.set_enabled(False)
+        self.follow_buffer_toggle.action_item.set_enabled(False)
         self.live_speed_correction_toggle.action_item.set_enabled(False)
         self.cruise_speed_offset.set_visible(False)
         self.cruise_speed_offset.action_item.set_enabled(False)
@@ -453,6 +463,7 @@ class CruiseLayout(Widget):
       self.following_time_offset.action_item.set_enabled(False)
       self.model_controls_speed_toggle.action_item.set_enabled(False)
       self.set_speed_assist_toggle.action_item.set_enabled(False)
+      self.follow_buffer_toggle.action_item.set_enabled(False)
       self.speed_boost_option.set_visible(False)
       self.speed_boost_option.action_item.set_enabled(False)
       for w in (self.speed_boost_min_speed, self.speed_boost_max_speed):

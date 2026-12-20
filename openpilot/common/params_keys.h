@@ -361,6 +361,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"RivianResumeEnabled", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"RivianCruiseButtonOffset", {PERSISTENT | BACKUP, INT, "0"}},
     {"SetSpeedAssist", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"FollowBufferReduced", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"RivianEnhancedMads", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"RivianStockHarnessLong", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"RivianEnableAngleSteering",       {PERSISTENT | BACKUP, BOOL, "1"}},

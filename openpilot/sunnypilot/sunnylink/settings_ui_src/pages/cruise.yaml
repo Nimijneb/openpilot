@@ -132,6 +132,16 @@ sections:
       key: SPStopDistance
       op: '<'
       value: 60
+  - key: FollowBufferReduced
+    widget: toggle
+    title: Closer Following Gap
+    description: >-
+      openpilot keeps 20 ft on top of the follow time at every speed. With this on, it stops 10 ft
+      behind the car ahead and the extra gap fades out by 45 mph, so highway following is the plain
+      follow time. Where Minimum Stop Distance is set shorter, the shorter gap is used; the two never
+      add up.
+    enablement:
+    - $ref: '#/macros/longitudinal'
   - key: SPFollowingTimeOffset
     widget: option
     title: Following Distance Offset
