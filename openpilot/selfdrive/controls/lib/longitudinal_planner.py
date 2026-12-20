@@ -247,11 +247,14 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
                   (self.a_cruise, LongitudinalPlanSource.cruise, cruise_should_stop)]
 
     if self.model_controls_speed:
+      a_model = output_a_target_e2e
       output_a_target_e2e = self.accel_boost.update(sm, output_a_target_e2e, curve_offset)
       # Set Speed Assist (from EVPilot): when only the model holds the car under the set speed, raise the model's request
       # toward the cruise ramp. Lead MPC and cruise stay in the min() below, so never past a lead or the set speed.
+      # comma's personality boost above counts toward its cap, so the two don't stack (EVPilot cf14dea).
       output_a_target_e2e = self.set_speed_assist.update(sm, output_a_target_e2e, self.a_cruise,
-                                                         limit_dropping=self.sla.speed_limit_pending or self.sla.approaching)
+                                                         limit_dropping=self.sla.speed_limit_pending or self.sla.approaching,
+                                                         boosted=output_a_target_e2e - a_model)
       # Model Speed Boost (from AdventurePilot): the model cruises a set percentage faster than it picks; off by default.
       # With Set Speed Assist also on, that pushes toward the set speed first and the boost only adds what is left.
       output_a_target_e2e = self._apply_speed_boost(sm, output_a_target_e2e, curve_offset, v_cruise)
