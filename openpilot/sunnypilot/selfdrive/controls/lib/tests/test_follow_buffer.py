@@ -19,10 +19,13 @@ from openpilot.sunnypilot.selfdrive.controls.lib.follow_buffer import FollowBuff
 
 
 @pytest.fixture
-def buffer(mocker):
+def buffer(monkeypatch):
   def make(enabled):
-    params = mocker.patch.object(follow_buffer, "Params").return_value
-    params.get_bool.return_value = enabled
+    class _Params:
+      def get_bool(self, key):
+        assert key == "FollowBufferReduced"
+        return enabled
+    monkeypatch.setattr(follow_buffer, "Params", _Params)
     return FollowBuffer()
   return make
 

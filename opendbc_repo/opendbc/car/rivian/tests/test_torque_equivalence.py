@@ -157,8 +157,9 @@ def _run_both(frames, alternative_experience=0, openpilot_long=True):
   cp.alternativeExperience = alternative_experience
   cc_sp = structs.CarControlSP()
   cc_sp.mads.available = True
-  legacy = LegacyCarController(DBC_NAMES, cp, cc_sp)
-  unified = CarController(DBC_NAMES, cp, cc_sp)
+  cp_sp = structs.CarParamsSP()  # the controllers take CarParamsSP; cc_sp is what update() gets each frame
+  legacy = LegacyCarController(DBC_NAMES, cp, cp_sp)
+  unified = CarController(DBC_NAMES, cp, cp_sp)
 
   legacy_recs, unified_recs = [], []
   for i, f in enumerate(frames):
