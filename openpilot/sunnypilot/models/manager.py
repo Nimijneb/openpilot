@@ -510,6 +510,8 @@ class ModelManagerSP:
       for bundle in load_local_bundles(suffix):
         active_files += [model.artifact.fileName for model in bundle.models if model.artifact.fileName]
     for source in ACTIVE_BUNDLE_KEYS:
+      if source == "chestnut" and jetlink_drives_big_model():
+        continue  # Jetlink never loads the downloaded copy
       if selected_bundle := get_selected_bundle(self.params, source):
         for model in selected_bundle.models:
           if model.artifact.fileName:
