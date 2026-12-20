@@ -12,14 +12,14 @@ GAP = round(LEAD_GONE / DT_MDL)  # frames a lead has to stay gone before it coun
 
 
 def run(ssa, frames, a_e2e=0.1, a_cruise=1.2, v_mph=40., should_stop=False, curvature=0., enabled=True, personality=0, a_ego=0., lead=False,
-        plan_drop_mph=0., v_rel=0., limit_dropping=False):
+        plan_drop_mph=0., v_rel=0., limit_dropping=False, boosted=0.):
   v = v_mph * CV.MPH_TO_MS
   plan = [v - plan_drop_mph * CV.MPH_TO_MS * i / 32 for i in range(33)]  # the model's planned speed over its horizon
   sm = {'carState': SimpleNamespace(vEgo=v, aEgo=a_ego),
         'selfdriveState': SimpleNamespace(enabled=enabled, personality=SimpleNamespace(raw=personality)),
         'modelV2': SimpleNamespace(action=SimpleNamespace(shouldStop=should_stop, desiredCurvature=curvature), velocity=SimpleNamespace(x=plan)),
         'radarState': SimpleNamespace(leadOne=SimpleNamespace(present=lead, vRel=v_rel))}
-  return [ssa.update(sm, a_e2e, a_cruise, limit_dropping=limit_dropping) for _ in range(frames)][-1]
+  return [ssa.update(sm, a_e2e, a_cruise, limit_dropping=limit_dropping, boosted=boosted) for _ in range(frames)][-1]
 
 
 @pytest.mark.parametrize("on, personality", [(True, 0), (True, 1), (True, 2), (False, 0)])
@@ -29,6 +29,14 @@ def test_ramps_to_the_personality_cap_under_cruise(on, personality):
   assert run(ssa, 1, personality=personality) == pytest.approx(0.1 + RAMP_UP * DT_MDL * on)
   assert run(ssa, 100, personality=personality) == pytest.approx(0.1 + MAX_BOOST[personality] * on)
   assert run(ssa, 100, a_cruise=0.35, personality=personality) == pytest.approx(0.35 if on else 0.1)  # never above the cruise ramp
+
+
+@pytest.mark.parametrize("boosted, extra", [(0.3, 0.4), (0.7, 0.), (1.0, 0.)])
+def test_counts_commas_boost_toward_the_cap(boosted, extra):
+  # a_e2e already holds comma's personality boost; SSA only tops up to its aggressive cap of 0.7 above the model (EVPilot cf14dea)
+  Params().put_bool("SetSpeedAssist", True)
+  a_model = 0.1
+  assert run(SetSpeedAssist(), 200, a_e2e=a_model + boosted, a_cruise=2.0, boosted=boosted) == pytest.approx(a_model + boosted + extra)
 
 
 @pytest.mark.parametrize("kw, at_once", [({"a_e2e": -0.6}, True), ({"a_e2e": -0.5}, False), ({"should_stop": True}, True), ({"v_mph": 4.}, False),

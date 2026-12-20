@@ -8,6 +8,7 @@ from typing import Any
 
 from opendbc.car import structs
 from opendbc.car.interfaces import CarInterfaceBase
+from opendbc.car.rivian.steer_tune import PARAMS as RIVIAN_STEER_TUNE_PARAMS
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from openpilot.sunnypilot.selfdrive.controls.lib.nnlc.helpers import get_nn_model_path
@@ -120,6 +121,7 @@ def initialize_params(params) -> list[dict[str, Any]]:
     "RivianEnhancedMads",
     "RivianStockHarnessLong",
     "AlphaLongitudinalEnabled",
+    *RIVIAN_STEER_TUNE_PARAMS,
   ])
 
   # subaru

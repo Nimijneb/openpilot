@@ -4,7 +4,7 @@ from openpilot.common.constants import CV
 from openpilot.common.params import Params
 from openpilot.common.realtime import DT_MDL
 
-MAX_BOOST = (0.7, 0.5, 0.3)  # m/s^2 above the model, by driving personality: aggressive, standard, relaxed
+MAX_BOOST = (0.7, 0.5, 0.3)  # m/s^2 above the model, by driving personality: aggressive, standard, relaxed. comma's accel boost counts toward it
 MIN_SPEED = LEAD_MIN_SPEED = 5 * CV.MPH_TO_MS  # also the floor for the grace after a lead we braked for leaves, see below
 LAT_ACCEL_FADE, MAX_LAT_ACCEL = 0.5, 1.0  # m/s^2, the cap shrinks to 0 through a turn, off above
 MODEL_SLOWING, MODEL_BRAKING = -0.1, -0.5  # m/s^2, the cap shrinks from full at a -0.1 model slow-down to 0 at -0.5, braking drops it at once
@@ -28,7 +28,8 @@ class SetSpeedAssist:
     self.plan_slowdown = 0.
     self.lead_gone, self.lead_v_rel, self.lead_left_braking, self.grace_lead = 0., 0., False, False
 
-  def update(self, sm, a_e2e: float, a_cruise: float, limit_dropping: bool = False) -> float:
+  def update(self, sm, a_e2e: float, a_cruise: float, limit_dropping: bool = False, boosted: float = 0.) -> float:
+    """boosted: the part of a_e2e that comma's personality accel boost already added (EVPilot cf14dea)."""
     if self.frame % int(1. / DT_MDL) == 0:
       self.enabled = self.params.get_bool("SetSpeedAssist")
     self.frame += 1
@@ -44,7 +45,7 @@ class SetSpeedAssist:
     slowdown = max(v - min(plan_v), 0.) if plan_v else 0.
     self.plan_slowdown = max(slowdown, self.plan_slowdown * (1. - DT_MDL / PLAN_SLOWDOWN_TAU))
     slowing_ahead = self.plan_slowdown >= PLAN_SLOWDOWN[1] or limit_dropping  # a lower speed limit coming: don't push toward the old one
-    cap_max = MAX_BOOST[sm['selfdriveState'].personality.raw]
+    cap_max = max(MAX_BOOST[sm['selfdriveState'].personality.raw] - boosted, 0.)  # top up to the cap, don't stack on comma's boost
 
     # Grace: the model carries a slowdown in progress at an engage, or when a lead we braked for leaves, forward and deepens it
     # at first. For a few seconds a ramp from the truck's accel up to the cruise ramp leads instead, while the model brakes no
