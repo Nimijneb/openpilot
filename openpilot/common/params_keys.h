@@ -360,6 +360,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     // Rivian
     {"RivianResumeEnabled", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"RivianCruiseButtonOffset", {PERSISTENT | BACKUP, INT, "0"}},
+    {"RivianMaxCruiseSpeed", {PERSISTENT | BACKUP, INT, "0"}},  // device units (km/h or mph), 0=off; stock-harness Rivians
     {"SetSpeedAssist", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"FollowBufferReduced", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"RivianEnhancedMads", {PERSISTENT | BACKUP, BOOL, "0"}},

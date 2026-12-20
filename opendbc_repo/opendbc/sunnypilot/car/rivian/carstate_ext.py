@@ -13,12 +13,10 @@ from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.rivian.values import DBC
 from opendbc.safety import ALTERNATIVE_EXPERIENCE
 from opendbc.sunnypilot.car.rivian.acc_fault_recorder import AccFaultRecorder
-from opendbc.sunnypilot.car.rivian.values import RivianFlagsSP
+from opendbc.sunnypilot.car.rivian.values import MAX_SET_SPEED, MIN_SET_SPEED, RivianFlagsSP, max_cruise_speed
 
 ButtonType = structs.CarState.ButtonEvent.Type
 
-MAX_SET_SPEED = 85 * CV.MPH_TO_MS
-MIN_SET_SPEED = 20 * CV.MPH_TO_MS
 # A stalk-down tap counts as a decelCruise press (Speed Limit Assist's "deny this limit" button) only once
 # ACC has been on this long, so the tap that engages ACC never denies anything. 100 Hz frames.
 DENY_TAP_MIN_ACC_FRAMES = 50
@@ -77,6 +75,11 @@ class CarStateExt:
     self._decrease_long_pressed: bool = False
     # Shifts the grid a long press snaps to, so it can land on the numbers the driver actually wants.
     self.cruise_button_offset = max(0, min(6, params.get("RivianCruiseButtonOffset", return_default=True)))
+    # Stock harness (no longitudinal kit): the driver's own top speed (Maximum Cruise Speed setting), so the stalk can't
+    # set a speed above it (engaging faster brings the truck down to it). Off leaves the usual 85 mph.
+    self.max_set_speed = MAX_SET_SPEED
+    if not (CP_SP.flags & RivianFlagsSP.LONGITUDINAL_HARNESS_UPGRADE):
+      self.max_set_speed = max_cruise_speed(params.get("RivianMaxCruiseSpeed", return_default=True), params.get_bool("IsMetric"))
 
     # What the driver actually sees on the speedometer, mirrored from speed_renderer.py, so the set
     # speed can be snapped to that number rather than to the dash cluster's own.
@@ -291,7 +294,7 @@ class CarStateExt:
     if self.CP_SP.flags & RivianFlagsSP.LONGITUDINAL_HARNESS_UPGRADE:
       button_events.extend(self.update_harness_controls(can_parsers))
     button_events.extend(self._update_longitudinal_stalk(ret, can_parsers[Bus.pt]))
-    self.set_speed = max(MIN_SET_SPEED, min(self.set_speed, MAX_SET_SPEED))
+    self.set_speed = max(MIN_SET_SPEED, min(self.set_speed, self.max_set_speed))
     ret.cruiseState.speed = self.set_speed
     return button_events
 

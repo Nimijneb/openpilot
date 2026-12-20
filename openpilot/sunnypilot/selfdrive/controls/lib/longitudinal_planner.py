@@ -12,7 +12,7 @@ from openpilot.common.gps import get_gps_location_service
 from openpilot.common.params import Params
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
-from opendbc.sunnypilot.car.rivian.values import RivianFlagsSP
+from opendbc.sunnypilot.car.rivian.values import RivianFlagsSP, max_cruise_speed
 from openpilot.sunnypilot.selfdrive.controls.lib.e2e_alerts_helper import E2EAlertsHelper
 from openpilot.sunnypilot.selfdrive.controls.lib.follow_buffer import FollowBuffer
 from openpilot.sunnypilot.selfdrive.controls.lib.smart_cruise_control.smart_cruise_control import SmartCruiseControl
@@ -36,6 +36,9 @@ class NoCurveSpeed:
 
 class LongitudinalPlannerSP:
   dt: float
+  # Stock-harness Rivian: the driver's Maximum Cruise Speed (AdventurePilot e09b25040); the limit never takes the truck
+  # above it. None = off (also for planners built without __init__ in tests). The stalk speed is clamped car side.
+  max_cruise_speed: float | None = None
 
   def __init__(self, CP: structs.CarParams, CP_SP: structs.CarParamsSP, mpc):
     # update_targets reads both (the Rivian stock-harness check); the parent planner only keeps CP
@@ -79,6 +82,13 @@ class LongitudinalPlannerSP:
       self._spd_ewa = float(raw_spd)
       self._gps_service = get_gps_location_service(_params)
       self._params = _params
+      max_setting = _params.get("RivianMaxCruiseSpeed", return_default=True)
+      if self._rivian_stock_harness_long() and max_setting and max_setting > 0:
+        self.max_cruise_speed = max_cruise_speed(max_setting, _params.get_bool("IsMetric"))
+
+  def _rivian_stock_harness_long(self) -> bool:
+    return (self.CP.brand == 'rivian' and self.CP.openpilotLongitudinalControl and
+            not (self.CP_SP.flags & RivianFlagsSP.LONGITUDINAL_HARNESS_UPGRADE))
 
   # LongitudinalPlanner assigns this every frame: a release shorter than the debounce keeps the stop
   @property
@@ -110,6 +120,10 @@ class LongitudinalPlannerSP:
     has_speed_limit = self.resolver.speed_limit_valid or self.resolver.speed_limit_last_valid
     self.sla.update(long_enabled, long_override, v_ego, a_ego, v_cruise_cluster, self.resolver.speed_limit,
                     self.resolver.speed_limit_final_last, has_speed_limit, self.resolver.distance, self.events_sp)
+    if self.max_cruise_speed is not None and self.sla.output_v_target < V_CRUISE_UNSET:
+      # Capped here rather than inside Assist, so the speed it reports (and the ADJUSTED box shows) is the one held.
+      # Assist's no-limit value is left alone, so with no limit the (clamped) stalk speed still applies.
+      self.sla.output_v_target = min(self.sla.output_v_target, self.max_cruise_speed)
 
     # Curve-aware longitudinal: feedforward profile, with the reactive lateral-load governor folded in as a
     # tighter speed cap (whichever wants the lower speed). Both return UNSET when not constraining.
@@ -130,8 +144,7 @@ class LongitudinalPlannerSP:
     # same effect the old fixed 85 mph pin had, but SLA now supplies the ceiling instead of a fixed number.
     # Curve/lead/scc caps stay in the contest, and with no limit data the stalk target remains the fallback.
     # Trucks with the longitudinal harness keep their wheel-button set speed behavior unchanged.
-    if (self.CP.brand == 'rivian' and self.CP.openpilotLongitudinalControl and
-        not (self.CP_SP.flags & RivianFlagsSP.LONGITUDINAL_HARNESS_UPGRADE)):
+    if self._rivian_stock_harness_long():
       has_limit = self.resolver.speed_limit_valid or self.resolver.speed_limit_last_valid
       if has_limit and self.sla.output_v_target < V_CRUISE_UNSET:
         del targets[LongitudinalPlanSource.cruise]

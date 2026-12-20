@@ -121,3 +121,29 @@ def test_non_rivian_unaffected():
   v, _ = _run(planner, 15.6, 18.8, True)
   assert planner.source == TargetSource.cruise
   assert v == 15.6
+
+
+def test_maximum_cruise_speed_caps_the_limit_target():
+  # Towing with Maximum Cruise Speed at 60 mph (~26.8 m/s): a 70 mph limit (~31.3 m/s) only brings the truck up to 60
+  planner = _planner()
+  planner.max_cruise_speed = 26.8
+  v, _ = _run(planner, 15.6, 31.3, True)
+  assert planner.source == TargetSource.speedLimitAssist
+  assert v == 26.8
+  assert planner.sla.output_v_target == 26.8  # what Assist reports, and the ADJUSTED box shows
+
+
+def test_maximum_cruise_speed_leaves_a_lower_limit_alone():
+  planner = _planner()
+  planner.max_cruise_speed = 26.8
+  v, _ = _run(planner, 15.6, 20.1, True)
+  assert v == 20.1
+
+
+def test_maximum_cruise_speed_leaves_no_limit_to_the_stalk():
+  # Assist's no-limit value stays as it is, so the stalk speed (clamped car side) still applies
+  planner = _planner()
+  planner.max_cruise_speed = 26.8
+  v, _ = _run(planner, 15.6, 255., False)
+  assert planner.source == TargetSource.cruise
+  assert v == 15.6

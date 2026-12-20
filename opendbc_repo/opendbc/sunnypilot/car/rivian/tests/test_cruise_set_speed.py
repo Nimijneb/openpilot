@@ -11,7 +11,7 @@ import pytest
 from opendbc.car import Bus, structs
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.sunnypilot.car.rivian.carstate_ext import CarStateExt
-from opendbc.sunnypilot.car.rivian.values import RivianFlagsSP
+from opendbc.sunnypilot.car.rivian.values import MAX_SET_SPEED, MIN_SET_SPEED, RivianFlagsSP, max_cruise_speed
 
 IDLE, DOWN_1 = 0, 3
 
@@ -32,12 +32,13 @@ class _Parser:
     self.vl = vl
 
 
-def _make(true_speed=False, live_correction=False, offset_kph=0, comma4=False, **params):
+def _make(true_speed=False, live_correction=False, offset_kph=0, comma4=False, kit=True, max_setting=0, metric_setting=False,
+          **params):
   # built without __init__, which reads openpilot Params and the hardware type
   cs = CarStateExt.__new__(CarStateExt)
   cs.CP = structs.CarParams(brand='rivian', openpilotLongitudinalControl=True)
   # the wheel speed buttons are on the longitudinal harness's alt bus, so this fork reads them only with that harness
-  cs.CP_SP = structs.CarParamsSP(flags=RivianFlagsSP.LONGITUDINAL_HARNESS_UPGRADE.value)
+  cs.CP_SP = structs.CarParamsSP(flags=RivianFlagsSP.LONGITUDINAL_HARNESS_UPGRADE.value if kit else 0)
   cs.set_speed = 10.0
   cs.increase_button = cs.decrease_button = False
   cs.distance_button = 0
@@ -55,6 +56,7 @@ def _make(true_speed=False, live_correction=False, offset_kph=0, comma4=False, *
   cs._pin_armed = False
   cs._increase_long_pressed = cs._decrease_long_pressed = False
   cs.cruise_button_offset = params.pop("button_offset", 0)
+  cs.max_set_speed = MAX_SET_SPEED if kit else max_cruise_speed(max_setting, metric_setting)  # as __init__ does
   cs._params = FakeParams(TrueVEgoUI=true_speed, SPLiveSpeedCorrectionEnabled=live_correction,
                           SPCruiseSpeedOffset=offset_kph, **params)
   cs._speed_pref_counter = 0
@@ -81,6 +83,45 @@ def _stalk_down(cs, **kwargs):
   _frame(cs, vdm=IDLE, **kwargs)
   _frame(cs, vdm=DOWN_1, **kwargs)
   _frame(cs, vdm=IDLE, **kwargs)
+
+
+class TestMaximumCruiseSpeed:
+  """Stock harness (no kit): the Maximum Cruise Speed setting caps the stalk speed (AdventurePilot e09b25040)."""
+
+  def test_maximum_speed_caps_engaging(self):
+    # towing at 65: engaging at 70 brings the truck down to 65
+    cs = _make(kit=False, max_setting=65)
+    _frame(cs, v_ego=31.0, v_cluster=31.3, cruise=False)
+    ret = _frame(cs, v_ego=31.0, v_cluster=31.3)
+    assert ret.cruiseState.speed == pytest.approx(65 * CV.MPH_TO_MS)
+
+  def test_maximum_speed_caps_a_tap(self):
+    cs = _make(kit=False, max_setting=65)
+    _frame(cs, v_ego=25.0, v_cluster=25.5, cruise=False)
+    _frame(cs, v_ego=25.0, v_cluster=25.5)
+    _stalk_down(cs, v_ego=31.0, v_cluster=31.3)
+    assert cs.set_speed == pytest.approx(65 * CV.MPH_TO_MS)
+
+  def test_below_the_maximum_speed_nothing_changes(self):
+    cs = _make(kit=False, max_setting=65)
+    _frame(cs, v_ego=25.0, v_cluster=25.5, cruise=False)
+    ret = _frame(cs, v_ego=25.0, v_cluster=25.5)
+    assert ret.cruiseState.speed == pytest.approx(25.5)
+
+  def test_off_and_kit_keep_85_mph(self):
+    assert _make(kit=False).max_set_speed == pytest.approx(MAX_SET_SPEED)
+    assert _make(kit=True, max_setting=65).max_set_speed == pytest.approx(MAX_SET_SPEED)
+
+  def test_setting_range(self):
+    assert max_cruise_speed(0, False) == pytest.approx(MAX_SET_SPEED)  # off
+    assert max_cruise_speed(None, False) == pytest.approx(MAX_SET_SPEED)
+    assert max_cruise_speed(65, False) == pytest.approx(65 * CV.MPH_TO_MS)
+    assert max_cruise_speed(5, False) == pytest.approx(MIN_SET_SPEED)
+    assert max_cruise_speed(120, False) == pytest.approx(MAX_SET_SPEED)
+
+  def test_metric_setting_is_km_h(self):
+    assert max_cruise_speed(100, True) == pytest.approx(100 * CV.KPH_TO_MS)
+    assert max_cruise_speed(140, True) == pytest.approx(MAX_SET_SPEED)  # 140 km/h is above 85 mph
 
 
 class TestSetSpeedSnap:
