@@ -419,21 +419,15 @@ class ExternalController:
     # EPAS lost angle and won't recover, torque re-arms it
     elif self.eac_dead_frames >= EAC_RECOVER_FRAMES:
       self.torque_active = True
-    # fresh engage while EPAS is not ready yet
-    elif not self.lat_active_last and not epas_ready:
+    # fresh engage or resume (pause ended, blinker off): only straight into angle when the EPAS is ready and the wheel
+    # is settled and not pressed, else torque until the handoff below. Enabling angle while the driver is still turning
+    # the wheel latched EacStatus 4 / error 9 (AdventurePilot route 234973dc7e0fda30/00000013 seg 3 @12.7 s)
+    elif not self.lat_active_last and not (epas_ready and not CS.out.steeringPressed and self._angle_handoff_ok(CS, gap)):
       self.torque_active = True
     # hand back to angle once hands off and the wheel is settled near the commanded angle
     elif (self.torque_active and self.torque_active_frames >= MIN_TORQUE_FRAMES and
           self.hands_off_frames >= HANDS_OFF_EXIT_FRAMES and epas_ready):
-      fw_max = float(np.interp(CS.out.vEgoRaw, EPAS_FW_MAX_ANGLE_BP, EPAS_FW_MAX_ANGLE_V)) * EPAS_FW_ANGLE_MARGIN
-      # fw_max alone is 500 deg below 2.78 m/s, i.e. no constraint at all; cap it so a handback can
-      # never happen mid-corner
-      in_envelope = abs(CS.out.steeringAngleDeg) < min(fw_max, HANDOFF_MAX_ANGLE_DEG)
-      # only once the wheel motion fits the EPAS rate budget
-      thr_dps = float(np.interp(CS.out.vEgoRaw, EPAS_FW_RATE_BP, EPAS_FW_RATE_V)) * 100.0
-      lo, hi = self.rate_budget.bounds(thr_dps, EPAS_FW_RATE_MARGIN)
-      rate_settled = lo <= CS.out.steeringAngleDeg <= hi and abs(CS.out.steeringRateDeg) < UNWIND_HANDOFF_RATE
-      if in_envelope and rate_settled and gap < HANDOFF_EXIT_DEG:
+      if self._angle_handoff_ok(CS, gap):
         self.torque_active = False
 
     # count consecutive frames we are trying to steer on angle but the EPAS EAC is not active
@@ -443,6 +437,19 @@ class ExternalController:
       self.eac_dead_frames = 0
 
     self.lat_active_last = lat_active
+
+  def _angle_handoff_ok(self, CS, gap: float) -> bool:
+    """Wheel settled near the commanded angle, inside the envelope and the EPAS rate budget (the torque -> angle
+    handback checks, shared with a fresh engage or resume)."""
+    fw_max = float(np.interp(CS.out.vEgoRaw, EPAS_FW_MAX_ANGLE_BP, EPAS_FW_MAX_ANGLE_V)) * EPAS_FW_ANGLE_MARGIN
+    # fw_max alone is 500 deg below 2.78 m/s, i.e. no constraint at all; cap it so a handback can
+    # never happen mid-corner
+    in_envelope = abs(CS.out.steeringAngleDeg) < min(fw_max, HANDOFF_MAX_ANGLE_DEG)
+    # only once the wheel motion fits the EPAS rate budget
+    thr_dps = float(np.interp(CS.out.vEgoRaw, EPAS_FW_RATE_BP, EPAS_FW_RATE_V)) * 100.0
+    lo, hi = self.rate_budget.bounds(thr_dps, EPAS_FW_RATE_MARGIN)
+    rate_settled = lo <= CS.out.steeringAngleDeg <= hi and abs(CS.out.steeringRateDeg) < UNWIND_HANDOFF_RATE
+    return in_envelope and rate_settled and gap < HANDOFF_EXIT_DEG
 
   def _update_angle(self, CS, lat_active: bool, desired_angle: float, desired_lat_accel: float):
     self.angle_active = lat_active and not self.torque_active
