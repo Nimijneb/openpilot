@@ -18,7 +18,7 @@ from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit import LIMIT_MAX_MA
 
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_resolver import SpeedLimitResolver, ALL_SOURCES, \
   RIVIAN_MIN_LIMIT, CAMERA_OVERRIDE_MAP_CHANGE_TIME, RIVIAN_ADVISORY_RATIO, \
-  RIVIAN_LIMIT_RELEASE_DISTANCE
+  RIVIAN_LIMIT_RELEASE_DISTANCE, TURN_LOOKBACK
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.common import Policy
 from openpilot.common.test import OpenpilotTestCase
 
@@ -312,8 +312,9 @@ class TestCameraOverMap(OpenpilotTestCase):
     assert self._drive(mocker, 65, 75, resolver=resolver) == 75
 
 
-def drive_frame(mocker, resolver, camera, map_limit, ahead=0, mph=33.):
-  """One frame with these limits in mph (0 is none) at mph (33 by default); returns the limit resolved, in mph."""
+def drive_frame(mocker, resolver, camera, map_limit, ahead=0, mph=33., curvature=0.):
+  """One frame with these limits in mph (0 is none) at mph (33 by default) on a path of this curvature (1/m); returns the
+  limit resolved, in mph."""
   values = {
     'carStateSP': create_mock({'speedLimit': camera * CV.MPH_TO_MS}, mocker),
     'liveMapDataSP': create_mock({
@@ -325,7 +326,7 @@ def drive_frame(mocker, resolver, camera, map_limit, ahead=0, mph=33.):
   sm = mocker.MagicMock()
   sm.recv_time = {'gpsLocation': time.monotonic()}
   sm.__getitem__.side_effect = lambda key: values[key]
-  resolver.update(mph * CV.MPH_TO_MS, sm)
+  resolver.update(mph * CV.MPH_TO_MS, sm, curvature)
   return round(resolver.speed_limit * CV.MS_TO_MPH)
 
 
@@ -553,6 +554,87 @@ class TestLimitRelease(OpenpilotTestCase):
     assert self._hold(mocker, 1, 0, 60) == 60
     self._drive(mocker, 2 * RIVIAN_LIMIT_RELEASE_DISTANCE, 0, 0)
     assert self.resolver.speed_limit_last_valid
+
+
+
+class TestTurnRelease(OpenpilotTestCase):
+  """On a Rivian, a turn onto another road lets the last limit go, without waiting out RIVIAN_LIMIT_RELEASE_DISTANCE."""
+
+  TOWN_MPH = 25.
+  CORNER_RADIUS = 15.  # m, an intersection turn
+
+  def setup_method(self):
+    self.resolver = SpeedLimitResolver(camera_over_map=True, limit_release_distance=RIVIAN_LIMIT_RELEASE_DISTANCE,
+                                       release_on_turn=True)
+    self.resolver.policy = Policy.map_data_priority
+    self.resolver.offset_type = 2  # percentage
+    self.resolver.offset_value = 10
+    self.resolver.update_params = lambda: None
+
+  def _drive(self, mocker, meters, map_limit, mph=TOWN_MPH, curvature=0.):
+    limit = 0
+    for _ in range(int(meters / (mph * CV.MPH_TO_MS) / DT_MDL)):
+      limit = drive_frame(mocker, self.resolver, 0, map_limit, mph=mph, curvature=curvature)
+    return limit
+
+  def _turn(self, mocker, map_limit, degrees=90., radius=CORNER_RADIUS, mph=12.):
+    """A turn of this many degrees (left positive) at this radius."""
+    return self._drive(mocker, math.radians(abs(degrees)) * radius, map_limit, mph=mph,
+                       curvature=math.copysign(1. / radius, degrees))
+
+  def test_a_turn_in_the_gap_lets_it_go(self, mocker):
+    # 12-20 drive: the limit stopped, then a left turn into a side road; the truck sped up toward the old 49 mph target
+    assert self._drive(mocker, 50, 45) == 45
+    self._drive(mocker, 30, 0)
+    assert self.resolver.speed_limit_last_valid
+    self._turn(mocker, 0, degrees=90.)
+    assert not self.resolver.speed_limit_last_valid and self.resolver.speed_limit_final_last == 0.
+
+  def test_a_turn_just_before_the_limit_stops_counts(self, mocker):
+    # the map often still gives the old road's limit for a few seconds after the turn
+    assert self._drive(mocker, 50, 45) == 45
+    self._turn(mocker, 45, degrees=-90.)  # a right turn
+    assert self._drive(mocker, TURN_LOOKBACK - 50, 45) == 45  # a limit still posted: nothing is let go
+    assert self.resolver.speed_limit_last_valid
+    self._drive(mocker, 5, 0)
+    assert not self.resolver.speed_limit_last_valid
+
+  def test_an_older_turn_does_not(self, mocker):
+    assert self._drive(mocker, 50, 45) == 45
+    self._turn(mocker, 45)
+    self._drive(mocker, TURN_LOOKBACK + 200, 45)  # the new road gave its own limit well after the turn
+    self._drive(mocker, 500, 0)
+    assert self.resolver.speed_limit_last_valid
+    assert round(self.resolver.speed_limit_last * CV.MS_TO_MPH) == 45
+
+  def test_a_highway_curve_keeps_it(self, mocker):
+    # a long 90 degree sweeper at 400 m radius, all of it in a map gap
+    assert self._drive(mocker, 100, 65, mph=65.) == 65
+    self._turn(mocker, 0, degrees=90., radius=400., mph=65.)
+    assert self.resolver.speed_limit_last_valid
+    assert round(self.resolver.speed_limit_last * CV.MS_TO_MPH) == 65
+
+  def test_lane_changes_and_wiggles_keep_it(self, mocker):
+    assert self._drive(mocker, 100, 45, mph=45.) == 45
+    for _ in range(6):  # left and right, a lane change each way, in the gap
+      self._turn(mocker, 0, degrees=8., radius=200., mph=45.)
+      self._turn(mocker, 0, degrees=-8., radius=200., mph=45.)
+    assert self.resolver.speed_limit_last_valid
+
+  def test_off_unless_asked_for(self, mocker):
+    self.resolver.release_on_turn = False
+    assert self._drive(mocker, 50, 45) == 45
+    self._drive(mocker, 30, 0)
+    self._turn(mocker, 0)
+    assert self.resolver.speed_limit_last_valid
+
+  def test_a_new_limit_after_the_turn_applies(self, mocker):
+    assert self._drive(mocker, 50, 45) == 45
+    self._drive(mocker, 30, 0)
+    self._turn(mocker, 0)
+    assert not self.resolver.speed_limit_last_valid
+    assert self._drive(mocker, 20, 25) == 25
+    assert round(self.resolver.speed_limit_final_last * CV.MS_TO_MPH) == 27  # 25 + 10%, rounded down
 
 
 def approach_speed_distance(v_target, v_ego):

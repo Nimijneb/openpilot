@@ -421,6 +421,23 @@ class TestSpeedLimitDenyRivian(OpenpilotTestCase):
     self._step(limit, v_ego=v_ego)
     return self._event_names()
 
+  def test_no_last_limit_alert_without_a_limit(self):
+    # 12-20 drive: engaged before any limit was known, "Auto adjusting to last speed limit" showed, then 38 s with no limit
+    seen = set()
+    for _ in range(int(3 / DT_MDL)):
+      self.events_sp.clear()
+      self.sla.update(True, False, SPEED_LIMITS['city'], 0, SPEED_LIMITS['freeway'], 0, 0, False, 0, self.events_sp)
+      seen |= self._event_names()
+    assert self.sla.is_enabled and not self.sla.is_active  # waiting for a limit, silently
+    assert EventNameSP.speedLimitPending not in seen
+
+    for _ in range(int(2 / DT_MDL)):  # a limit comes: Assist takes it up, still without the "last limit" alert
+      self.events_sp.clear()
+      self._step(SPEED_LIMITS['city'])
+      seen |= self._event_names()
+    assert self.sla.is_enabled
+    assert EventNameSP.speedLimitPending not in seen
+
   def test_lower_limit_waits_out_grace_period(self):
     self._drive_at(SPEED_LIMITS['highway'])
     self._step(SPEED_LIMITS['city'], frames=int((DROP_GRACE_PERIOD - 0.5) / DT_MDL), v_ego=SPEED_LIMITS['highway'])
