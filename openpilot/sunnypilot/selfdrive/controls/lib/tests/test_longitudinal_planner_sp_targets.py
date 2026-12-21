@@ -91,6 +91,7 @@ def _targets(v_ego, a_ego, v_cruise, vision=None, scc_map=None, curve=None, gove
   sm = {
     'carState': SimpleNamespace(vCruiseCluster=v_cruise * 3.6),
     'carControl': SimpleNamespace(enabled=True, cruiseControl=SimpleNamespace(override=False)),
+    'controlsState': SimpleNamespace(curvature=0.),  # the speed limit resolver's turn check reads it
   }
   v_target, a_target = planner.update_targets(sm, v_ego, a_ego, v_cruise)
   return planner.source, v_target, a_target
