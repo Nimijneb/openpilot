@@ -6,6 +6,7 @@ See the LICENSE.md file in the root directory for more details.
 """
 import math
 import time
+from collections import deque
 
 import openpilot.cereal.messaging as messaging
 from openpilot.cereal import custom
@@ -47,6 +48,16 @@ RIVIAN_ADVISORY_RATIO = 0.5
 # count. A distance, not a time (AdventurePilot da7c02ae9): the old 10 s let go within about 300 m at highway speed, so a
 # short map gap dropped the truck to the stalk speed; measured in distance it also never runs out while stopped.
 RIVIAN_LIMIT_RELEASE_DISTANCE = 5000.  # m
+# Fork: a turn onto another road lets the last limit go at once, ahead of RIVIAN_LIMIT_RELEASE_DISTANCE. The 5 km hold is
+# for gaps in the map along one road; after a turn the old road's limit no longer applies (12-20 drive: a left turn into a
+# side road lost the limit, and the truck sped up toward the old 49 mph target until the driver braked). A turn is the
+# heading changing by TURN_ANGLE within TURN_WINDOW of driving: an intersection or a ramp loop does, a highway curve
+# (radius 300 m and up, under 20 degrees per 100 m) does not. The map often still reports the old road for a few seconds
+# after the turn, so a turn up to TURN_LOOKBACK before the limit stopped counts too.
+TURN_ANGLE = math.radians(60.)
+TURN_WINDOW = 100.  # m
+TURN_LOOKBACK = 150.  # m
+TURN_SAMPLE_DISTANCE = 5.  # m between the heading samples the window is measured over
 ALL_SOURCES = tuple(SpeedLimitSource.schema.enumerants.values())
 
 
@@ -63,14 +74,20 @@ class SpeedLimitResolver:
   speed_limit_offset: float
 
   def __init__(self, camera_over_map: bool = False, min_limit: float = 0., advisory_ratio: float = 0.,
-               limit_release_distance: float = 0.):
+               limit_release_distance: float = 0., release_on_turn: bool = False):
     self.params = Params()
     self.frame = -1
     self.camera_over_map = camera_over_map
     self.min_limit = min_limit  # m/s, limits below this are ignored
     self.advisory_ratio = advisory_ratio  # camera readings below this fraction of the map limit are ignored, 0 = off
     self.limit_release_distance = limit_release_distance  # m with no limit before the last one is let go, 0 = never
+    self.release_on_turn = release_on_turn  # a turn lets the last limit go too, see TURN_ANGLE
     self._no_limit_distance = 0.
+    self._odometer = 0.  # m driven, for the turn window
+    self._heading = 0.  # rad, integrated from the path curvature: only its changes matter
+    self._heading_samples: deque[tuple[float, float]] = deque()  # (odometer, heading), the last TURN_WINDOW
+    self._last_turn_odometer = -math.inf
+    self._no_limit_start_odometer = 0.  # where the limit last stopped
     self._posted_map_limit = 0.  # the map's limit where the car is now, not one ahead
     self._ignored_car_limit = 0.  # the camera reading being ignored as too far under the map, 0 if none
     self._override_limit = 0.  # the camera limit overriding the map, 0 if none
@@ -125,11 +142,33 @@ class SpeedLimitResolver:
       self.speed_limit_last = self.speed_limit
       self.speed_limit_final_last = self.speed_limit_final
       self._no_limit_distance = 0.
+      self._no_limit_start_odometer = self._odometer
     else:
       self._no_limit_distance += max(self.v_ego, 0.) * DT_MDL
-      if self.limit_release_distance > 0. and self._no_limit_distance >= self.limit_release_distance:
+      released_by_distance = self.limit_release_distance > 0. and self._no_limit_distance >= self.limit_release_distance
+      if released_by_distance or self._turned_since_limit_stopped:
         self.speed_limit_last = 0.
         self.speed_limit_final_last = 0.
+
+  def _update_heading(self, curvature: float) -> None:
+    """Track the heading over the last TURN_WINDOW of driving and note where the last turn was."""
+    step = max(self.v_ego, 0.) * DT_MDL
+    self._odometer += step
+    self._heading += curvature * step
+    if not self._heading_samples or self._odometer - self._heading_samples[-1][0] >= TURN_SAMPLE_DISTANCE:
+      self._heading_samples.append((self._odometer, self._heading))
+    while self._heading_samples and self._odometer - self._heading_samples[0][0] > TURN_WINDOW:
+      self._heading_samples.popleft()
+    if any(abs(self._heading - heading) >= TURN_ANGLE for _, heading in self._heading_samples):
+      # noted once, where it crossed TURN_ANGLE: the window starts over, so the samples from before the turn don't keep
+      # moving the turn forward for another TURN_WINDOW, and TURN_LOOKBACK means what it says
+      self._last_turn_odometer = self._odometer
+      self._heading_samples.clear()
+      self._heading_samples.append((self._odometer, self._heading))
+
+  @property
+  def _turned_since_limit_stopped(self) -> bool:
+    return self.release_on_turn and self._last_turn_odometer >= self._no_limit_start_odometer - TURN_LOOKBACK
 
   @property
   def speed_limit_valid(self) -> bool:
@@ -333,9 +372,11 @@ class SpeedLimitResolver:
 
     return speed_limit, distance, source
 
-  def update(self, v_ego: float, sm: messaging.SubMaster) -> None:
+  def update(self, v_ego: float, sm: messaging.SubMaster, curvature: float = 0.) -> None:
+    """curvature: the path the car is actually driving (1/m), for the turn release."""
     self.v_ego = v_ego
     self.update_params()
+    self._update_heading(curvature)
 
     self.speed_limit, self.distance, self.source = self._resolve_limit_sources(sm)
     self.speed_limit_offset = self._rounded_down_offset(self._get_speed_limit_offset())

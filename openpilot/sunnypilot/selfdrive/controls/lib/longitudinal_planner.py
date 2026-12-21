@@ -50,7 +50,8 @@ class LongitudinalPlannerSP:
     rivian = CP.brand == 'rivian'
     self.resolver = SpeedLimitResolver(camera_over_map=rivian, min_limit=RIVIAN_MIN_LIMIT if rivian else 0.,
                                        advisory_ratio=RIVIAN_ADVISORY_RATIO if rivian else 0.,
-                                       limit_release_distance=RIVIAN_LIMIT_RELEASE_DISTANCE if rivian else 0.)
+                                       limit_release_distance=RIVIAN_LIMIT_RELEASE_DISTANCE if rivian else 0.,
+                                       release_on_turn=rivian)
     self.sla = SpeedLimitAssist(CP, CP_SP)
     self.generation = int(model_bundle.generation) if (model_bundle := get_active_bundle()) else None
     self.source = LongitudinalPlanSource.cruise
@@ -114,7 +115,7 @@ class LongitudinalPlannerSP:
     self.scc.update(sm, long_enabled, long_override, v_ego, a_ego, v_cruise)
 
     # Speed Limit Resolver
-    self.resolver.update(v_ego, sm)
+    self.resolver.update(v_ego, sm, sm['controlsState'].curvature)
 
     # Speed Limit Assist
     has_speed_limit = self.resolver.speed_limit_valid or self.resolver.speed_limit_last_valid

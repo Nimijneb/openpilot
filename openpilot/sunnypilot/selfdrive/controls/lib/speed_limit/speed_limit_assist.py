@@ -559,8 +559,9 @@ class SpeedLimitAssist:
 
   def _update_events_deny(self, events_sp: EventsSP) -> None:
     """Rivian: notify on the limit actually applied (not the raw posted one), plus the pending-drop and deny cues."""
-    if self.state == SpeedLimitAssistState.pending and self._state_prev != SpeedLimitAssistState.pending:
-      events_sp.add(EventNameSP.speedLimitPending)
+    # No speedLimitPending ("Auto adjusting to last speed limit") here: Assist only enters pending with no limit at all, not
+    # even a last one, so there is nothing to adjust to (12-20 drive: it showed at an engage, then 38 s passed with no limit).
+    # Assist waits in pending silently; when a limit comes, its own "Speed limit" alert says so.
 
     if self.is_enabled:
       if self.speed_limit_pending:
