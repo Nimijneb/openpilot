@@ -66,10 +66,17 @@ class TestLaneTurnPlanFollow(unittest.TestCase):
     full = -settle(LaneTurnGain(), -0.02, TURN_PLAN_SPEED_BP[0], LEFT, plan_k=-0.1)
     mid = -settle(LaneTurnGain(), -0.02, sum(TURN_PLAN_SPEED_BP) / 2, LEFT, plan_k=-0.1)
     off = -settle(LaneTurnGain(), -0.02, TURN_PLAN_SPEED_BP[1] + 0.5, LEFT, plan_k=-0.1)
-    self.assertAlmostEqual(full, 0.1, places=6)  # full strength up to ~12 mph
+    self.assertAlmostEqual(full, 0.1, places=6)  # full strength up to ~17 mph
     self.assertLess(mid, full)
     self.assertGreater(mid, 0.02)
     self.assertEqual(off, 0.02)
+
+  def test_plan_followed_up_to_20_mph(self):
+    # turns are often entered at 20-25 mph: following starts as soon as the turn desire does (below 20 mph)
+    mph = 0.44704
+    self.assertAlmostEqual(-settle(LaneTurnGain(), -0.02, 16 * mph, LEFT, plan_k=-0.1), 0.1, places=6)
+    self.assertGreater(-settle(LaneTurnGain(), -0.02, 19 * mph, LEFT, plan_k=-0.1), 0.02)
+    self.assertEqual(-settle(LaneTurnGain(), -0.02, 20.5 * mph, LEFT, plan_k=-0.1), 0.02)
 
   def test_plan_blends_in_and_out(self):
     g = LaneTurnGain()
