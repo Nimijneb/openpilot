@@ -69,10 +69,11 @@ def _run(planner, v_cruise, sla_target, has_limit):
   planner.resolver.speed_limit_last_valid = has_limit
   car_state = SimpleNamespace(vCruiseCluster=0.)
   car_control = SimpleNamespace(enabled=True, cruiseControl=SimpleNamespace(override=False))
+  controls_state = SimpleNamespace(curvature=0.)  # the speed limit resolver's turn check reads it
 
   class Messages:
     def __getitem__(self, key):
-      return car_state if key == 'carState' else car_control
+      return {'carState': car_state, 'controlsState': controls_state}.get(key, car_control)
 
   sm = Messages()
   return planner.update_targets(sm, 25., 0., v_cruise)

@@ -52,7 +52,7 @@ def test_update_targets_runs_on_rivian_with_long():
   car_state = messaging.new_message('carState').carState
   car_control = messaging.new_message('carControl').carControl
   car_control.enabled = True
-  sm = _SM(carState=car_state, carControl=car_control)
+  sm = _SM(carState=car_state, carControl=car_control, controlsState=messaging.new_message('controlsState').controlsState)
 
   v, _ = planner.update_targets(sm, 25., 0., 30.)
   assert v <= 30.
