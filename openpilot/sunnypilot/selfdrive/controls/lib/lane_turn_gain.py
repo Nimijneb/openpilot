@@ -36,7 +36,8 @@ TURN_BLEND_RATE = 2.0              # blend units per second (0 -> 1 in 0.5 s)
 TURN_PLAN_LEAD = 0.3               # s ahead on the model's planned path (0.7 turned in too early: ~2x at turn-in, same mid-turn help)
 TURN_PLAN_MIN_CURVATURE = 0.02     # 1/m, a plan bending less than this is lane keeping, left alone
 TURN_PLAN_MAX_CURVATURE = 0.18     # 1/m (~5.5 m radius), following the plan never pushes past this
-TURN_PLAN_SPEED_BP = [5.4, 8.0]    # m/s, full up to ~12 mph, none from ~18 mph
+TURN_PLAN_SPEED_BP = [7.6, 8.94]   # m/s, full up to ~17 mph, none from 20 mph (the turn desire's top speed);
+                                   # was 12/18 mph, which left most turns entered at 20-25 mph half-followed
 TURN_PLAN_SPEED_V = [1.0, 0.0]
 TURN_PLAN_SMOOTH_TAU = 0.3         # s, low-pass on the plan curvature (route 000000b3: raw plan jitter ~3x the action, wobbly wheel)
 TURN_RIGHT_MAX_RATIO = 1.3         # right turns: follow the plan to at most 1.3x the action's curvature...
