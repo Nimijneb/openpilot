@@ -66,6 +66,10 @@ def only_onroad(started: bool, params: Params, CP: car.CarParams) -> bool:
 def navigation(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started and params.get_bool("NavigationEnabled")
 
+def rivian_nav(started: bool, params: Params, CP: car.CarParams) -> bool:
+  # follows the Rivian's own navigation; signed in under Settings > Developer
+  return navigation(started, params, CP) and os.path.isfile(os.path.join(os.getenv("RIVIAN_DIR", "/data/rivian"), "session.json"))
+
 def only_offroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return not started
 
@@ -78,6 +82,13 @@ def opview(started: bool, params: Params, CP: car.CarParams) -> bool:
     return started and params.get_bool("OpviewEnabled")
   except UnknownKeyName:
     # a prebuilt whose params library predates this setting: leave streaming off rather than stop the manager
+    return False
+
+def riview_web(started: bool, params: Params, CP: car.CarParams) -> bool:
+  # the RiView web app is served on and offroad, so a phone can open it before the drive
+  try:
+    return params.get_bool("OpviewEnabled")
+  except UnknownKeyName:
     return False
 
 def use_copyparty(started, params, CP: car.CarParams) -> bool:
@@ -135,6 +146,7 @@ procs = [
 
   PythonProcess("modeld", "openpilot.selfdrive.modeld.modeld", and_(only_onroad, is_stock_model)),
   PythonProcess("navd", "openpilot.selfdrive.navigation.navd", navigation),
+  PythonProcess("rivian_bridge", "openpilot.selfdrive.navigation.rivian_bridge", rivian_nav),
   PythonProcess("mapsd", "openpilot.selfdrive.navigation.mapsd", navigation),
   PythonProcess("dmonitoringmodeld", "openpilot.selfdrive.modeld.dmonitoringmodeld", driverview, enabled=(WEBCAM or not PC)),
 
@@ -169,6 +181,7 @@ procs = [
 
   # debug procs
   PythonProcess("webrtcd", "openpilot.system.webrtc.webrtcd", or_(or_(livestream, notcar), opview)),
+  PythonProcess("opview_web", "openpilot.system.webrtc.opview_web", riview_web),
   PythonProcess("joystick", "openpilot.tools.joystick.joystick_control", and_(joystick, iscar)),
 
   # sunnylink <3
