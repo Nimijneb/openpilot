@@ -271,6 +271,17 @@ class ModelState(ModelStateBase):
     return log.ModelDataV2.Action(desiredCurvature=float(desired_curvature), desiredAcceleration=float(desired_accel), shouldStop=bool(stop))
 
 
+def clear_turn_desires(*models) -> None:
+  """Clear the turn history of each of our own models once.
+
+  With JetLink joined, the driving model is its wrapper, which passes calls on to the large model, and that has
+  no turn desire to clear here: calling it raised an AttributeError that killed modeld for the rest of the drive.
+  The small model behind the wrapper is passed on its own, so it is still cleared.
+  """
+  for model in {id(m): m for m in models if isinstance(m, ModelState)}.values():
+    model.clear_turn_desire()
+
+
 def main(demo=False):
   cloudlog.warning("modeld init")
 
@@ -566,8 +577,7 @@ def main(demo=False):
       turn_clear_pending = (turn_clear_pending or turn_active) and DH.turn_frames == 0
       if turn_clear_pending and desire_state[log.Desire.turnLeft] + desire_state[log.Desire.turnRight] < 0.1:
         turn_clear_pending = False
-        for turn_model in filter(None, (model, small_model)):
-          turn_model.clear_turn_desire()
+        clear_turn_desires(model, small_model)
       modelv2_send.modelV2.meta.laneChangeState = DH.lane_change_state
       modelv2_send.modelV2.meta.laneChangeDirection = DH.lane_change_direction
       mdv2sp_send.valid = modelv2_send.valid
