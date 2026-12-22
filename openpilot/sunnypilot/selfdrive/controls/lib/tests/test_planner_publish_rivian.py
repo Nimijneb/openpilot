@@ -121,9 +121,12 @@ def prefix():
                                          log.LongitudinalPersonality.relaxed])
 def test_planner_runs_and_publishes(prefix, setup, personality):
   params = Params()
-  params.put('SpeedLimitMode', 3)  # assist
-  params.put_bool('SetSpeedAssist', True)
-  params.put_bool('IsMetric', False)
+  # block=True: a plain put() is written to disk by a background thread, and the planner below reads these through its own
+  # Params at once. On a slow runner disk it read the defaults instead, so Speed Limit Assist started off (SpeedLimitMode
+  # 1), only saw assist at its next 3 s refresh, and the deny tap at 6 s found it disabled.
+  params.put('SpeedLimitMode', 3, block=True)  # assist
+  params.put_bool('SetSpeedAssist', True, block=True)
+  params.put_bool('IsMetric', False, block=True)
   params_dict, extra_fp = SETUPS[setup]
   CP, CP_SP = rivian_params(params_dict, extra_fp)
 
