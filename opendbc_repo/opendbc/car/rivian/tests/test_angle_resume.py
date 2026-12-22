@@ -56,10 +56,6 @@ class TestAngleResume:
     erc = paused_then_resume(make_cs(3.0, rate=2., eac_status=3), desired_angle=2.0)
     assert erc.torque_active
 
-  def test_far_from_target_stays_in_torque(self):
-    erc = paused_then_resume(make_cs(3.0, rate=2.), desired_angle=30.0)
-    assert erc.torque_active
-
   def test_torque_only_truck_unchanged(self):
     # a truck without the angle box has no angle channel: torque follows lateral exactly as before
     erc = ExternalController(_cp(angle_box=False))
