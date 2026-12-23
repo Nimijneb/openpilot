@@ -46,10 +46,11 @@ CRUISE_BUTTONS_PLUS = (ButtonType.accelCruise, ButtonType.resumeCruise)
 CRUISE_BUTTONS_MINUS = (ButtonType.decelCruise, ButtonType.setCruise)
 CRUISE_BUTTON_CONFIRM_HOLD = 0.5  # secs.
 
-# Fork: deny a posted-limit change on a stock-harness Rivian. A stalk-down tap (decelCruise) within
-# DENY_WINDOW of a new limit keeps the previous limit until the posted limit changes again; a
-# stalk-up (accelCruise) release takes the denied limit after all. Rivian only: on other brands
-# decelCruise is the button that *confirms* a lower limit, so it cannot also deny one.
+# Fork: deny a lower posted limit on a stock-harness Rivian. A stalk-down tap (decelCruise) within
+# DENY_WINDOW of a drop keeps the previous limit until the posted limit changes again; a
+# stalk-up (accelCruise) release takes the denied limit after all. A higher limit can't be denied: a tap soon after
+# one is an ordinary tap (12-22 drive: a tap 7 s after 35 -> 45 mph held 38 mph on a 45 road). Rivian only: on other
+# brands decelCruise is the button that *confirms* a lower limit, so it cannot also deny one.
 DENY_WINDOW = 10.  # secs.
 # Fork: on a stock-harness Rivian a *lower* posted limit waits this long before it applies, so a misread
 # (e.g. a frontage-road sign) can be denied before the truck starts slowing. Higher limits apply at once. A lower map limit
@@ -282,7 +283,7 @@ class SpeedLimitAssist:
     """Returns the limit SLA should drive to. On a stock-harness Rivian:
     - a lower posted limit is held off for DROP_GRACE_PERIOD (the previous limit is kept meanwhile), unless the truck is
       already at or under it;
-    - a stalk-down tap within DENY_WINDOW of a change keeps the previous limit until a different one is posted;
+    - a stalk-down tap within DENY_WINDOW of a drop keeps the previous limit until a different one is posted;
     - a full stalk-down hold pins the current speed (see PIN_BUTTONS); any other stalk-down tap clears the pin."""
     deny, undeny, pin = self._deny_request, self._undeny_request, self._pin_request
     self._deny_request = self._undeny_request = self._pin_request = False
@@ -310,6 +311,7 @@ class SpeedLimitAssist:
 
     since_change = (self.frame - self._limit_change_frame) * DT_MDL if self._limit_change_frame >= 0 else float('inf')
     is_change = limit > 0. and self._limit_before_change > 0. and abs(limit - self._limit_before_change) > 0.1
+    is_drop = is_change and limit < self._limit_before_change
 
     # a posted limit other than the denied one ends the deny
     if self.speed_limit_denied and abs(limit - self._denied_limit) > 0.1:
@@ -317,7 +319,7 @@ class SpeedLimitAssist:
 
     if undeny:
       self._denied_limit = 0.
-    elif deny and self.is_enabled and is_change and since_change <= DENY_WINDOW:
+    elif deny and self.is_enabled and is_drop and since_change <= DENY_WINDOW:
       self._denied_limit = limit
       self._held_limit = self._limit_before_change
     elif deny:
@@ -332,7 +334,6 @@ class SpeedLimitAssist:
         self._kept_speed, self._kept_overrides = v_pin, True
         self._denied_limit = 0.  # the pin replaces an earlier deny
 
-    is_drop = is_change and limit < self._limit_before_change
     if self.speed_limit_denied:
       out = self._held_limit
       self._pending_limit, self._pending_time_left = 0., 0.
