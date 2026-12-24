@@ -100,6 +100,14 @@ class DrivingLayoutMici(NavScroller):
     jetlink_badge_toggle = BigParamControl("show jetlink badge", "ShowJetlinkBadge",
                                            description="Show the Jetlink J in the bottom left corner while driving.\n" +
                                                        "Its color shows the link's state.")
+    # EVPilot: eyes instead of the road view
+    self._evie_mode_toggle = BigMultiParamToggle("evie mode", "EvieMode", ["off", "with riview", "always"],
+                                                 description="Friendly eyes instead of the road view. They follow the drive,\n" +
+                                                             "and alerts still take over the screen.\n" +
+                                                             "With riview: only while RiView is showing the road.")
+    evie_speed_pills_toggle = BigParamControl("evie speed pills", "EvieSpeedPills",
+                                              description="Show the max speed and speed limit next to the eyes.")
+    evie_speed_pills_toggle.set_visible(lambda: self._evie_mode_toggle.value != "off")
     always_on_dm_toggle = BigParamControl("always-on driver monitor", "AlwaysOnDM", description="Monitor the driver even when sunnypilot is not engaged.")
     green_light_chime = BigParamControl("green light chime", "GreenLightAlert")
     enable_openpilot = BigParamControl("enable sunnypilot", "OpenpilotEnabledToggle", toggle_callback=restart_needed_callback,
@@ -118,6 +126,8 @@ class DrivingLayoutMici(NavScroller):
       self._speed_boost,
       self._speed_boost_min,
       self._speed_boost_max,
+      self._evie_mode_toggle,
+      evie_speed_pills_toggle,
       always_on_dm_toggle,
       ldw_toggle,
       green_light_chime,
@@ -132,6 +142,7 @@ class DrivingLayoutMici(NavScroller):
       ("IsLdwEnabled", ldw_toggle),
       ("AlwaysShowSetSpeed", always_show_set_speed_toggle),
       ("ShowJetlinkBadge", jetlink_badge_toggle),
+      ("EvieSpeedPills", evie_speed_pills_toggle),
       ("AlwaysOnDM", always_on_dm_toggle),
       ("GreenLightAlert", green_light_chime),
       ("OpenpilotEnabledToggle", enable_openpilot),
@@ -162,6 +173,7 @@ class DrivingLayoutMici(NavScroller):
   def _update_toggles(self):
     ui_state.update_params()
     self._initial_cruise_speed.refresh()
+    self._evie_mode_toggle._load_value()
 
     # CP gating: personality, curve speed control and set speed assist only apply with OP longitudinal control.
     # Hide-only -- do NOT delete the param (that clobbers a value set via sunnylink); the
