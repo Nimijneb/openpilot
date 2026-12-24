@@ -105,6 +105,11 @@ class DrivingLayoutMici(NavScroller):
                                                  description="Friendly eyes instead of the road view. They follow the drive,\n" +
                                                              "and alerts still take over the screen.\n" +
                                                              "With riview: only while RiView is showing the road.")
+    self._evie_style_toggle = BigMultiParamToggle("evie style", "EvieStyle", ["round", "bright", "dots"],
+                                                  description="Round: white eyes with pupils.\n" +
+                                                              "Bright: solid glowing eyes.\n" +
+                                                              "Dots: eyes made of dots.")
+    self._evie_style_toggle.set_visible(lambda: self._evie_mode_toggle.value != "off")
     evie_speed_pills_toggle = BigParamControl("evie speed pills", "EvieSpeedPills",
                                               description="Show the max speed and speed limit next to the eyes.")
     evie_speed_pills_toggle.set_visible(lambda: self._evie_mode_toggle.value != "off")
@@ -127,6 +132,7 @@ class DrivingLayoutMici(NavScroller):
       self._speed_boost_min,
       self._speed_boost_max,
       self._evie_mode_toggle,
+      self._evie_style_toggle,
       evie_speed_pills_toggle,
       always_on_dm_toggle,
       ldw_toggle,
@@ -174,6 +180,7 @@ class DrivingLayoutMici(NavScroller):
     ui_state.update_params()
     self._initial_cruise_speed.refresh()
     self._evie_mode_toggle._load_value()
+    self._evie_style_toggle._load_value()
 
     # CP gating: personality, curve speed control and set speed assist only apply with OP longitudinal control.
     # Hide-only -- do NOT delete the param (that clobbers a value set via sunnylink); the

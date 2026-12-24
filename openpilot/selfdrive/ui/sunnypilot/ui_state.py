@@ -94,6 +94,7 @@ class UIStateSP:
     self.always_show_set_speed: bool = False
     self.show_jetlink_badge: bool = True
     self.evie_mode: int = 0
+    self.evie_style: int = 0
     self.evie_speed_pills: bool = False
     self.enforce_torque_control: bool = False
     self.custom_torque_params: bool = False
@@ -216,6 +217,7 @@ class UIStateSP:
     self.always_show_set_speed = self.params.get_bool("AlwaysShowSetSpeed")
     self.show_jetlink_badge = bool(self.params.get("ShowJetlinkBadge", return_default=True))
     self.evie_mode = self.params.get("EvieMode", return_default=True)
+    self.evie_style = self.params.get("EvieStyle", return_default=True)
     self.evie_speed_pills = self.params.get_bool("EvieSpeedPills")
     self.onroad_brightness = int(float(self.params.get("OnroadScreenOffBrightness", return_default=True)))
     self.onroad_brightness_timer_param = self.params.get("OnroadScreenOffTimer", return_default=True)
