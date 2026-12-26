@@ -51,7 +51,7 @@ class LongitudinalPlannerSP:
     self.resolver = SpeedLimitResolver(camera_over_map=rivian, min_limit=RIVIAN_MIN_LIMIT if rivian else 0.,
                                        advisory_ratio=RIVIAN_ADVISORY_RATIO if rivian else 0.,
                                        limit_release_distance=RIVIAN_LIMIT_RELEASE_DISTANCE if rivian else 0.,
-                                       release_on_turn=rivian)
+                                       release_on_turn=rivian, school_zone_hours=rivian)
     self.sla = SpeedLimitAssist(CP, CP_SP)
     self.generation = int(model_bundle.generation) if (model_bundle := get_active_bundle()) else None
     self.source = LongitudinalPlanSource.cruise
