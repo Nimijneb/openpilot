@@ -18,6 +18,7 @@ from openpilot.sunnypilot import PARAMS_UPDATE_PERIOD, get_sanitize_int_param
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit import LIMIT_MAX_MAP_DATA_AGE, approach_speed
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.common import Policy, OffsetType
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.custom_offset import load_increments, offset_for, table_limits
+from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.school_zone import in_school_hours, local_time
 
 SpeedLimitSource = custom.LongitudinalPlanSP.SpeedLimit.Source
 
@@ -58,6 +59,10 @@ TURN_ANGLE = math.radians(60.)
 TURN_WINDOW = 100.  # m
 TURN_LOOKBACK = 150.  # m
 TURN_SAMPLE_DISTANCE = 5.  # m between the heading samples the window is measured over
+# Fork: outside school hours (see school_zone.py) a Rivian ignores a camera 20 on a road posted 30 or more, going by the
+# map's limit, else the last limit. With neither there is nothing to say it is a school zone, so it is taken.
+SCHOOL_ZONE_LIMIT = 20. * CV.MPH_TO_MS
+SCHOOL_ZONE_MIN_ROAD_LIMIT = 30. * CV.MPH_TO_MS
 ALL_SOURCES = tuple(SpeedLimitSource.schema.enumerants.values())
 
 
@@ -74,7 +79,7 @@ class SpeedLimitResolver:
   speed_limit_offset: float
 
   def __init__(self, camera_over_map: bool = False, min_limit: float = 0., advisory_ratio: float = 0.,
-               limit_release_distance: float = 0., release_on_turn: bool = False):
+               limit_release_distance: float = 0., release_on_turn: bool = False, school_zone_hours: bool = False):
     self.params = Params()
     self.frame = -1
     self.camera_over_map = camera_over_map
@@ -82,6 +87,9 @@ class SpeedLimitResolver:
     self.advisory_ratio = advisory_ratio  # camera readings below this fraction of the map limit are ignored, 0 = off
     self.limit_release_distance = limit_release_distance  # m with no limit before the last one is let go, 0 = never
     self.release_on_turn = release_on_turn  # a turn lets the last limit go too, see TURN_ANGLE
+    self.school_zone_hours = school_zone_hours  # a camera school zone 20 counts only in school hours
+    self._school_zone_reading = 0.  # the camera reading last judged by the school zone rule
+    self._school_zone_ignored = False
     self._no_limit_distance = 0.
     self._odometer = 0.  # m driven, for the turn window
     self._heading = 0.  # rad, integrated from the path curvature: only its changes matter
@@ -232,10 +240,27 @@ class SpeedLimitResolver:
       self._ignored_car_limit = 0.
     return self._ignored_car_limit > 0.
 
+  def _is_school_zone_after_hours(self, sm: messaging.SubMaster, car_limit: float) -> bool:
+    """Whether the camera's reading is a school zone sign to ignore. Judged once, when the reading appears: the truck
+    holds it long after the sign, and it must not start to apply just because school hours began."""
+    if abs(car_limit - self._school_zone_reading) <= 0.1:
+      return self._school_zone_ignored
+    self._school_zone_reading = car_limit
+    self._school_zone_ignored = False
+    road_limit = self._posted_map_limit or self.speed_limit_last
+    if abs(car_limit - SCHOOL_ZONE_LIMIT) <= 0.1 and road_limit >= SCHOOL_ZONE_MIN_ROAD_LIMIT - 0.1 and \
+       getattr(sm, 'recv_time', {}).get(self._gps_location_service, 0.) > 0.:
+      local = local_time(time.time(), sm[self._gps_location_service].longitude)  # noqa: TID251 (needs the wall clock)
+      self._school_zone_ignored = local is not None and not in_school_hours(local)
+    return self._school_zone_ignored
+
   def _get_from_car_state(self, sm: messaging.SubMaster) -> None:
     self._reset_limit_sources(SpeedLimitSource.car)
     car_limit = self._usable(sm['carStateSP'].speedLimit)
-    self.limit_solutions[SpeedLimitSource.car] = 0. if self._is_far_under_map(car_limit) else car_limit
+    ignored = self._is_far_under_map(car_limit)
+    if self.school_zone_hours:
+      ignored = self._is_school_zone_after_hours(sm, car_limit) or ignored
+    self.limit_solutions[SpeedLimitSource.car] = 0. if ignored else car_limit
     if abs(self.limit_solutions[SpeedLimitSource.car] - self._car_limit) > 0.01:
       self._car_limit = self.limit_solutions[SpeedLimitSource.car]
       self._car_limit_frame = self.frame
