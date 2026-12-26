@@ -4,6 +4,7 @@ Kept apart from upstream's webrtcd.py / device/messaging.py so syncs touch only 
 """
 import asyncio
 import json
+import os
 import time
 import traceback
 from typing import Any
@@ -12,6 +13,7 @@ from opendbc.car.structs import car
 from openpilot.cereal import messaging
 from openpilot.common.params import Params, UnknownKeyName
 from openpilot.common.swaglog import cloudlog
+from openpilot.selfdrive.navigation.rivian_vehicle import LIVE_FILE, read_live
 from openpilot.system.webrtc import opview_slim
 from openpilot.system.webrtc.device.messaging import CerealOutgoingMessageProxy
 
@@ -28,6 +30,23 @@ OPVIEW_FAILURE_LOG_INTERVAL_S = 1.
 # anything into openpilot, because incoming_services drops every incoming service while opview is on. The opview
 # app sends no Origin and is unaffected. Add a site here only when a web client really needs it.
 CORS_ORIGINS = ("https://inertiaimpact.github.io",)
+
+
+# Rivian power split (RiView's TRUCK/SUV page): 0x1E0 on the car bus carries two torque-like values, rear in bytes 4-5 and
+# front in bytes 6-7 (big-endian), about this much at zero torque and rising with drive torque. Undocumented (EVPilot
+# worked it out from a quad-motor route); which is front is a best guess (front takes more regen).
+POWER_SPLIT_ADDR = 0x1E0
+POWER_SPLIT_ZERO = 30150
+POWER_SPLIT_GAP_S = 0.1
+
+
+def power_split(can_msgs: Any) -> dict[str, int] | None:
+  """{front, rear} relative to zero torque from a can message's frames, or None when 0x1E0 isn't in them"""
+  for c in can_msgs:
+    if c.address == POWER_SPLIT_ADDR and c.src == 0 and len(c.dat) >= 8:
+      d = c.dat
+      return {"front": ((d[6] << 8) | d[7]) - POWER_SPLIT_ZERO, "rear": ((d[4] << 8) | d[5]) - POWER_SPLIT_ZERO}
+  return None
 
 
 def cors_origin_allowed(origin: str | None) -> bool:
@@ -80,7 +99,10 @@ class OpviewOutgoingMessageProxy(CerealOutgoingMessageProxy):
     self.params = Params()
     self._last_sent: dict[str, float] = {}
     self._last_params_sent = 0.
-    self._car: tuple[str, int] | None = None
+    self._car: tuple[str, int, str] | None = None
+    self._last_split_sent = 0.
+    self._live_mtime: float | None = None
+    self._can = messaging.sub_sock("can", conflate=True)  # only the newest, for the Rivian power split
     # data health, for the saved logs (swaglog): a frozen opview overlay can then be traced to the comma or not
     self._stats = {"sent": 0, "queued": 0, "closed": 0, "failures": 0, "bytes": 0}
     self._last_stats_log = time.monotonic()
@@ -119,14 +141,16 @@ class OpviewOutgoingMessageProxy(CerealOutgoingMessageProxy):
       cloudlog.event("webrtcd.opview.send_failure", failures=self._stats["failures"],
                      exception=traceback.format_exc(limit=4), error=True)
 
-  def _car_brand_flags(self) -> tuple[str, int]:
+  def _car_brand_flags(self) -> tuple[str, int, str]:
     # carParams is only published every ~50 s, so use the copy the car interface saves at start-up
     if self._car is None:
       cp_bytes = self.params.get("CarParamsPersistent")
       if not cp_bytes:
-        return "", 0
+        return "", 0, ""
       cp = messaging.log_from_bytes(cp_bytes, car.CarParams)
-      self._car = (cp.brand, cp.flags)
+      # R1T or R1S, from the VIN's model line (its 4th character), never the VIN itself
+      model = {"T": "R1T", "S": "R1S"}.get(cp.carVin[3:4], "") if cp.brand == "rivian" else ""
+      self._car = (cp.brand, cp.flags, model)
     return self._car
 
   def _param_bool(self, key: str) -> bool:
@@ -143,10 +167,11 @@ class OpviewOutgoingMessageProxy(CerealOutgoingMessageProxy):
       return 0
 
   def _opview_params(self) -> dict[str, Any]:
-    brand, flags = self._car_brand_flags()
+    brand, flags, model = self._car_brand_flags()
     return {
       "CarBrand": brand,
       "CarFlags": flags,
+      "CarModel": model,
       "IsMetric": self._param_bool("IsMetric"),
       "SpeedLimitMode": self._param_int("SpeedLimitMode"),
       "RoadNameToggle": self._param_bool("RoadNameToggle"),
@@ -167,6 +192,32 @@ class OpviewOutgoingMessageProxy(CerealOutgoingMessageProxy):
     plan = self.sm["longitudinalPlanSP"]
     car_state["vCruiseCluster"] = opview_slim.displayed_set_speed_kph(
       car_state["vCruiseCluster"], self.sm["carControl"].longActive, str(plan.longitudinalPlanSource), plan.vTarget)
+
+  def _send_rivian_state(self):
+    """rivian_bridge's vehicle data (rivian_vehicle.py) when it has changed, with its age by the comma's clock"""
+    try:
+      mtime = os.path.getmtime(LIVE_FILE)
+    except OSError:
+      return
+    if mtime == self._live_mtime:
+      return
+    data = read_live()
+    if data is None:
+      return
+    self._live_mtime = mtime
+    at = data.get("at")
+    # the bridge stamps its frames with the epoch time, so the age is taken on that clock
+    data["ageS"] = round(max(time.time() - at, 0.0), 1) if isinstance(at, (int, float)) else None  # noqa: TID251
+    self._send(json.dumps({"type": "rivianState", "logMonoTime": time.monotonic_ns(), "valid": True, "data": data}).encode())
+
+  def _send_power_split(self, now: float):
+    if self._car is None or self._car[0] != "rivian" or now - self._last_split_sent < POWER_SPLIT_GAP_S:
+      return
+    self._last_split_sent = now
+    msg = messaging.recv_sock(self._can)
+    split = power_split(msg.can) if msg is not None else None
+    if split is not None:
+      self._send(json.dumps({"type": "powerSplit", "logMonoTime": msg.logMonoTime, "valid": True, "data": split}).encode())
 
   def update(self):
     # this is blocking in async context...
@@ -192,6 +243,8 @@ class OpviewOutgoingMessageProxy(CerealOutgoingMessageProxy):
       self._last_params_sent = now
       self._send(json.dumps({"type": "opviewParams", "logMonoTime": time.monotonic_ns(), "valid": True,
                              "data": self._opview_params()}).encode())
+      self._send_rivian_state()
+    self._send_power_split(now)
     self._log_stats(now)
 
   async def run(self):
