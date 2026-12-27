@@ -77,6 +77,28 @@ def test_rivian_state_sent_once_per_change(tmp_path, mocker):
   assert sent[0]["data"]["ageS"] == 2.5 and sent[0]["data"]["battery"] == {"charge": 80}
 
 
+@pytest.mark.parametrize("dat, src, expected", [(b"\x00\x0a", 0, 10), (b"\x00\xf6", 0, -10), (b"\x00\x0a", 1, None),
+                                                 (b"\x00", 0, None), (b"\x00\x7f", 0, None)])
+def test_outside_temp(dat, src, expected):
+  assert opview.outside_temp([types.SimpleNamespace(address=opview.AMBIENT_ADDR, src=src, dat=dat)]) == expected
+
+
+def test_outside_temp_goes_with_the_vehicle_data_while_fresh(tmp_path, mocker):
+  live = tmp_path / "rivian_live.json"
+  live.write_text("{}")
+  mocker.patch.object(opview, "LIVE_FILE", str(live))
+  mocker.patch.object(opview, "read_live", lambda: {"at": 100.})
+  clock = mocker.patch.object(opview.time, "monotonic", return_value=1.)
+  msg = types.SimpleNamespace(can=[types.SimpleNamespace(address=opview.AMBIENT_ADDR, src=0, dat=b"\x00\x0a")], logMonoTime=5)
+  mocker.patch.object(opview.messaging, "recv_sock", return_value=msg)
+  p = proxy()
+  p._send_power_split(1.)
+  p._send_rivian_state()
+  p._live_mtime, clock.return_value = None, 1. + opview.AMBIENT_FRESH_S
+  p._send_rivian_state()
+  assert [m["data"].get("outsideC") for m in p.channels[0].sent] == [10, None]
+
+
 def test_no_vehicle_file_sends_nothing(tmp_path, mocker):
   mocker.patch.object(opview, "LIVE_FILE", str(tmp_path / "missing.json"))
   p = proxy()
