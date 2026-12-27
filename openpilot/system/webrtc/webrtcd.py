@@ -15,6 +15,7 @@ from urllib.parse import urlparse, parse_qs
 from typing import Any
 
 from openpilot.system.webrtc.opview_web import local_ip
+from openpilot.system.webrtc.viewer import ViewerHeartbeat
 from openpilot.system.webrtc.device.bitrate import LivestreamBitrateController
 from openpilot.system.webrtc.device.messaging import CerealIncomingMessageProxy, CerealOutgoingMessageProxy, DynamicPubMaster
 from openpilot.system.webrtc.device.opview import (OpviewOutgoingMessageProxy, avoid_keyframe_request_deadlock,  # noqa: F401
@@ -216,6 +217,9 @@ class StreamSession:
           self.background_tasks.append(asyncio.create_task(self.outgoing_bridge.run()))
       if self.bitrate_controller is not None:
         self.background_tasks.append(asyncio.create_task(self.bitrate_controller.run()))
+      if self.opview:
+        heartbeat = ViewerHeartbeat(self.stream.get_receiver_report_stats, lambda: self.video_enabled)
+        self.background_tasks.append(asyncio.create_task(heartbeat.run()))
 
       with cloudlog.ctx(session_id=self.identifier):
         cloudlog.warning("webrtcd.session.connected")
