@@ -297,6 +297,10 @@ class LongitudinalPlannerSP:
     assist.pendingTimeLeft = float(self.sla.pending_time_left)
     assist.heldLimit = float(self.sla.held_limit)
     assist.denied = self.sla.speed_limit_denied
+    assist.postedLimit = float(self.sla.posted_limit)
+    assist.heldPostedLimit = float(self.sla.held_posted_limit)
+    assist.newPostedLimit = float(self.sla.new_posted_limit)
+    assist.confirm = self.sla.confirm
 
     # E2E Alerts
     e2eAlerts = longitudinalPlanSP.e2eAlerts

@@ -112,6 +112,7 @@ struct SelfdriveStateSP @0x81c2f05a394cf4af {
 
     promptSingleLow @31;
     promptSingleHigh @32;
+    promptSpeedLimitRaise @33;  # EVPilot: Speed Limit Follow asking for a click (fork: a big drop asking for a tap); plays in Quiet Mode
   }
 }
 
@@ -314,6 +315,11 @@ struct LongitudinalPlanSP @0xf35cc4560bbf6ec2 {
       pendingTimeLeft @6 :Float32;  # secs until pendingLimit applies
       heldLimit @7 :Float32;        # limit driven to instead of the posted one (pending or denied), 0 if none
       denied @8 :Bool;
+      # fork: the same limits as posted, without the speed limit offset, for the alerts and the sign
+      postedLimit @9 :Float32;      # the posted limit being driven, 0 if unknown (a pinned speed)
+      heldPostedLimit @10 :Float32; # heldLimit as posted, 0 if none
+      newPostedLimit @11 :Float32;  # the posted limit waiting (pendingLimit) or being ignored (denied), 0 if none
+      confirm @12 :Bool;            # that limit is a big drop: it waits for, or a stalk-down tap still takes it
     }
 
     enum Source {
@@ -408,6 +414,7 @@ struct OnroadEventSP @0xda96579883444c35 {
     speedLimitDenied @39;       # fork: stock-harness Rivian, a stalk-down tap kept the previous limit
     accTurnedOffByCar @40;  # Rivian: the stock ACM left ACC on its own while openpilot was engaged
     speedLimitSpeedKept @41;    # fork: stock-harness Rivian, a stalk-down tap off the limit kept the current speed
+    speedLimitDropConfirm @42;  # fork: stock-harness Rivian, a big drop waits for a stalk-down tap
   }
 }
 

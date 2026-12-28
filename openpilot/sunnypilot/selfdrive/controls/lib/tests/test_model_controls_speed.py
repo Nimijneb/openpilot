@@ -139,7 +139,8 @@ def _publication_fields(planner):
                                      distance=0, source=default.speedLimit.resolver.source)
   planner.sla = SimpleNamespace(state=default.speedLimit.assist.state, is_enabled=False, is_active=False,
                                 output_v_target=30, output_a_target=0, pending_limit=0, pending_time_left=0, held_limit=0,
-                                speed_limit_denied=False)
+                                speed_limit_denied=False, posted_limit=0, held_posted_limit=0, new_posted_limit=0,
+                                confirm=False)
   planner.e2e_alerts_helper = SimpleNamespace(green_light_alert=False, lead_depart_alert=False)
 
 

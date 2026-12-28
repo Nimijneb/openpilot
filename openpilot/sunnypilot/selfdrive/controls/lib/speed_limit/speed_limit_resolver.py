@@ -212,7 +212,7 @@ class SpeedLimitResolver:
 
   def _rounded_down_offset(self, offset: float) -> float:
     # The limit plus its offset lands on a whole mph (or km/h), rounded down: a 35 mph limit with a 10% offset holds 38,
-    # not 38.5, so the speed held, the alert and the set speed chip all agree on 38.
+    # not 38.5, so the speed held and the set speed chip agree on 38 (the alerts name the posted 35, like the sign).
     if offset == 0. or self.speed_limit <= 0.:
       return offset
     conv = CV.MS_TO_KPH if self.is_metric else CV.MS_TO_MPH
