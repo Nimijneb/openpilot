@@ -25,7 +25,7 @@ from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit import PCM_LONG_REQ
   LIMIT_APPROACH_DECEL, LIMIT_APPROACH_MARGIN, approach_speed
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.common import Mode
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_assist import SpeedLimitAssist, \
-  PRE_ACTIVE_GUARD_PERIOD, ACTIVE_STATES, CRUISE_BUTTON_CONFIRM_HOLD, DENY_WINDOW, DROP_GRACE_PERIOD
+  PRE_ACTIVE_GUARD_PERIOD, ACTIVE_STATES, CRUISE_BUTTON_CONFIRM_HOLD, DENY_WINDOW, DROP_GRACE_PERIOD, CONFIRM_WINDOW
 from openpilot.sunnypilot.selfdrive.selfdrived.button_state_tracker import ButtonStateTracker
 from openpilot.sunnypilot.selfdrive.selfdrived.events import EventsSP
 from openpilot.common.test import OpenpilotTestCase
@@ -41,6 +41,7 @@ ALL_STATES = tuple(SpeedLimitAssistState.schema.enumerants.values())
 SPEED_LIMITS = {
   'residential': 25 * CV.MPH_TO_MS,  # 25 mph
   'city': 35 * CV.MPH_TO_MS,         # 35 mph
+  'suburban': 45 * CV.MPH_TO_MS,     # 45 mph: from 65 an ordinary drop, where 65 -> 35 is a big one (BIG_DROP_RATIO)
   'highway': 65 * CV.MPH_TO_MS,      # 65 mph
   'freeway': 80 * CV.MPH_TO_MS,      # 80 mph
 }
@@ -440,17 +441,17 @@ class TestSpeedLimitDenyRivian(OpenpilotTestCase):
 
   def test_lower_limit_waits_out_grace_period(self):
     self._drive_at(SPEED_LIMITS['highway'])
-    self._step(SPEED_LIMITS['city'], frames=int((DROP_GRACE_PERIOD - 0.5) / DT_MDL), v_ego=SPEED_LIMITS['highway'])
+    self._step(SPEED_LIMITS['suburban'], frames=int((DROP_GRACE_PERIOD - 0.5) / DT_MDL), v_ego=SPEED_LIMITS['highway'])
     assert self.sla.speed_limit_pending
-    assert self.sla.pending_limit == SPEED_LIMITS['city']
+    assert self.sla.pending_limit == SPEED_LIMITS['suburban']
     assert self.sla.held_limit == SPEED_LIMITS['highway']
     assert 0 < self.sla.pending_time_left <= 0.5 + DT_MDL
     assert self.sla.output_v_target == SPEED_LIMITS['highway']
 
-    self._step(SPEED_LIMITS['city'], frames=int(1 / DT_MDL), v_ego=SPEED_LIMITS['highway'])
+    self._step(SPEED_LIMITS['suburban'], frames=int(1 / DT_MDL), v_ego=SPEED_LIMITS['highway'])
     assert not self.sla.speed_limit_pending
     assert self.sla.held_limit == 0.
-    assert self.sla.output_v_target == SPEED_LIMITS['city']
+    assert self.sla.output_v_target == SPEED_LIMITS['suburban']
 
   def test_higher_limit_applies_at_once(self):
     self._drive_at(SPEED_LIMITS['city'])
@@ -476,34 +477,34 @@ class TestSpeedLimitDenyRivian(OpenpilotTestCase):
 
   def test_lower_limit_already_under_applies_at_once(self):
     # 12-12 drive: "Speed limit 27 mph in 3 s, tap stalk down to keep 44 mph" while already under 27
-    v_under = SPEED_LIMITS['city'] - 2 * CV.MPH_TO_MS
+    v_under = SPEED_LIMITS['suburban'] - 2 * CV.MPH_TO_MS
     self._drive_at(SPEED_LIMITS['highway'])
     self._step(SPEED_LIMITS['highway'], frames=int(2 / DT_MDL), v_ego=v_under)
-    names = self._step_events(SPEED_LIMITS['city'], v_ego=v_under)
+    names = self._step_events(SPEED_LIMITS['suburban'], v_ego=v_under)
     assert not self.sla.speed_limit_pending
     assert EventNameSP.speedLimitDropPending not in names
-    assert self.sla.output_v_target == SPEED_LIMITS['city']
+    assert self.sla.output_v_target == SPEED_LIMITS['suburban']
 
     # speeding up after the change doesn't start a countdown late
-    self._step(SPEED_LIMITS['city'], frames=int(1 / DT_MDL), v_ego=SPEED_LIMITS['highway'])
+    self._step(SPEED_LIMITS['suburban'], frames=int(1 / DT_MDL), v_ego=SPEED_LIMITS['highway'])
     assert not self.sla.speed_limit_pending
-    assert self.sla.output_v_target == SPEED_LIMITS['city']
+    assert self.sla.output_v_target == SPEED_LIMITS['suburban']
 
   def test_lower_limit_already_under_can_still_be_denied(self):
-    v_under = SPEED_LIMITS['city'] - 2 * CV.MPH_TO_MS
+    v_under = SPEED_LIMITS['suburban'] - 2 * CV.MPH_TO_MS
     self._drive_at(SPEED_LIMITS['highway'])
     self._step(SPEED_LIMITS['highway'], frames=int(2 / DT_MDL), v_ego=v_under)
-    self._step(SPEED_LIMITS['city'], frames=int(2 / DT_MDL), v_ego=v_under)
+    self._step(SPEED_LIMITS['suburban'], frames=int(2 / DT_MDL), v_ego=v_under)
     self._tap(ButtonType.decelCruise)
-    self._step(SPEED_LIMITS['city'], v_ego=v_under)
+    self._step(SPEED_LIMITS['suburban'], v_ego=v_under)
     assert self.sla.speed_limit_denied
     assert self.sla.output_v_target == SPEED_LIMITS['highway']
 
   def test_lower_limit_just_over_still_waits_out_grace(self):
-    v_over = SPEED_LIMITS['city'] + 2 * CV.MPH_TO_MS
+    v_over = SPEED_LIMITS['suburban'] + 2 * CV.MPH_TO_MS
     self._drive_at(SPEED_LIMITS['highway'])
     self._step(SPEED_LIMITS['highway'], frames=int(2 / DT_MDL), v_ego=v_over)
-    names = self._step_events(SPEED_LIMITS['city'], v_ego=v_over)
+    names = self._step_events(SPEED_LIMITS['suburban'], v_ego=v_over)
     assert self.sla.speed_limit_pending
     assert EventNameSP.speedLimitDropPending in names
 
@@ -524,9 +525,9 @@ class TestSpeedLimitDenyRivian(OpenpilotTestCase):
 
   def test_deny_during_grace_never_slows(self):
     self._drive_at(SPEED_LIMITS['highway'])
-    self._step(SPEED_LIMITS['city'], frames=int(2 / DT_MDL), v_ego=SPEED_LIMITS['highway'])
+    self._step(SPEED_LIMITS['suburban'], frames=int(2 / DT_MDL), v_ego=SPEED_LIMITS['highway'])
     self._tap(ButtonType.decelCruise)
-    self._step(SPEED_LIMITS['city'], frames=int(30 / DT_MDL), v_ego=SPEED_LIMITS['highway'])
+    self._step(SPEED_LIMITS['suburban'], frames=int(30 / DT_MDL), v_ego=SPEED_LIMITS['highway'])
     assert self.sla.speed_limit_denied
     assert not self.sla.speed_limit_pending
     assert self.sla.held_limit == SPEED_LIMITS['highway']
@@ -534,18 +535,18 @@ class TestSpeedLimitDenyRivian(OpenpilotTestCase):
 
   def test_deny_after_grace_restores_previous_limit(self):
     self._drive_at(SPEED_LIMITS['highway'])
-    self._step(SPEED_LIMITS['city'], frames=int((DROP_GRACE_PERIOD + 1) / DT_MDL), v_ego=SPEED_LIMITS['highway'])
-    assert self.sla.output_v_target == SPEED_LIMITS['city']
+    self._step(SPEED_LIMITS['suburban'], frames=int((DROP_GRACE_PERIOD + 1) / DT_MDL), v_ego=SPEED_LIMITS['highway'])
+    assert self.sla.output_v_target == SPEED_LIMITS['suburban']
     self._tap(ButtonType.decelCruise)
-    self._step(SPEED_LIMITS['city'])
+    self._step(SPEED_LIMITS['suburban'])
     assert self.sla.speed_limit_denied
     assert self.sla.output_v_target == SPEED_LIMITS['highway']
 
   def test_next_posted_limit_ends_deny(self):
     self._drive_at(SPEED_LIMITS['highway'])
-    self._step(SPEED_LIMITS['city'], frames=5)
+    self._step(SPEED_LIMITS['suburban'], frames=5)
     self._tap(ButtonType.decelCruise)
-    self._step(SPEED_LIMITS['city'])
+    self._step(SPEED_LIMITS['suburban'])
     assert self.sla.output_v_target == SPEED_LIMITS['highway']
 
     self._step(SPEED_LIMITS['freeway'])
@@ -554,15 +555,15 @@ class TestSpeedLimitDenyRivian(OpenpilotTestCase):
 
   def test_accel_undoes_deny(self):
     self._drive_at(SPEED_LIMITS['highway'])
-    self._step(SPEED_LIMITS['city'], frames=5)
+    self._step(SPEED_LIMITS['suburban'], frames=5)
     self._tap(ButtonType.decelCruise)
-    self._step(SPEED_LIMITS['city'])
+    self._step(SPEED_LIMITS['suburban'])
     assert self.sla.speed_limit_denied
 
     self._tap(ButtonType.accelCruise)
-    self._step(SPEED_LIMITS['city'], frames=int(DROP_GRACE_PERIOD / DT_MDL))
+    self._step(SPEED_LIMITS['suburban'], frames=int(DROP_GRACE_PERIOD / DT_MDL))
     assert not self.sla.speed_limit_denied
-    assert self.sla.output_v_target == SPEED_LIMITS['city']
+    assert self.sla.output_v_target == SPEED_LIMITS['suburban']
 
   def test_tap_after_window_does_nothing(self):
     self._drive_at(SPEED_LIMITS['highway'])
@@ -676,36 +677,36 @@ class TestSpeedLimitDenyRivian(OpenpilotTestCase):
 
   def test_tap_soon_after_new_sign_still_denies(self):
     self._drive_at(SPEED_LIMITS['highway'])
-    self._step(SPEED_LIMITS['city'], frames=int((DROP_GRACE_PERIOD + 1) / DT_MDL), v_ego=SPEED_LIMITS['highway'])
+    self._step(SPEED_LIMITS['suburban'], frames=int((DROP_GRACE_PERIOD + 1) / DT_MDL), v_ego=SPEED_LIMITS['highway'])
     self._tap(ButtonType.decelCruise)
-    self._step(SPEED_LIMITS['city'], v_ego=SPEED_LIMITS['highway'])
+    self._step(SPEED_LIMITS['suburban'], v_ego=SPEED_LIMITS['highway'])
     assert self.sla.speed_limit_denied
     assert not self.sla.speed_kept
 
   def test_events(self):
     self._drive_at(SPEED_LIMITS['highway'])
-    names = self._step_events(SPEED_LIMITS['city'], v_ego=SPEED_LIMITS['highway'])
+    names = self._step_events(SPEED_LIMITS['suburban'], v_ego=SPEED_LIMITS['highway'])
     assert EventNameSP.speedLimitDropPending in names
     assert EventNameSP.speedLimitActive not in names  # no "adjusting" chime for a limit that isn't applied yet
 
     self._tap(ButtonType.decelCruise)
-    names = self._step_events(SPEED_LIMITS['city'], v_ego=SPEED_LIMITS['highway'])
+    names = self._step_events(SPEED_LIMITS['suburban'], v_ego=SPEED_LIMITS['highway'])
     assert EventNameSP.speedLimitDenied in names
     assert EventNameSP.speedLimitDropPending not in names
-    names = self._step_events(SPEED_LIMITS['city'], v_ego=SPEED_LIMITS['highway'])
+    names = self._step_events(SPEED_LIMITS['suburban'], v_ego=SPEED_LIMITS['highway'])
     assert EventNameSP.speedLimitDenied not in names  # once, on the tap
 
   def test_no_repeat_alert_when_grace_ends(self):
     self._drive_at(SPEED_LIMITS['highway'])
     seen = set()
     for _ in range(int((DROP_GRACE_PERIOD + 1) / DT_MDL)):
-      names = self._step_events(SPEED_LIMITS['city'], v_ego=SPEED_LIMITS['highway'])
+      names = self._step_events(SPEED_LIMITS['suburban'], v_ego=SPEED_LIMITS['highway'])
       if EventNameSP.speedLimitActive in names:
         assert not self.sla.speed_limit_pending
       seen |= names
     assert EventNameSP.speedLimitDropPending in seen
     assert EventNameSP.speedLimitActive not in seen  # the countdown already told the driver
-    assert self.sla.output_v_target == SPEED_LIMITS['city']
+    assert self.sla.output_v_target == SPEED_LIMITS['suburban']
 
   def test_pending_drop_does_not_run_while_disengaged(self):
     self._drive_at(SPEED_LIMITS['highway'])
@@ -723,14 +724,14 @@ class TestSpeedLimitDenyRivian(OpenpilotTestCase):
   def test_stalk_set_speed_change_does_not_switch_assist_off(self):
     # a stalk-down tap bumps the (fallback) stalk set speed to the current speed; that must not read as the driver taking over
     self._drive_at(SPEED_LIMITS['highway'])
-    self._step(SPEED_LIMITS['city'], frames=int(2 / DT_MDL), v_ego=SPEED_LIMITS['highway'])
+    self._step(SPEED_LIMITS['suburban'], frames=int(2 / DT_MDL), v_ego=SPEED_LIMITS['highway'])
     assert self.sla.speed_limit_pending
     for _ in range(3):
-      self.sla.update(True, False, SPEED_LIMITS['highway'], 0, SPEED_LIMITS['freeway'] * 0.5, SPEED_LIMITS['city'],
-                      SPEED_LIMITS['city'], True, 0, self.events_sp)
+      self.sla.update(True, False, SPEED_LIMITS['highway'], 0, SPEED_LIMITS['freeway'] * 0.5, SPEED_LIMITS['suburban'],
+                      SPEED_LIMITS['suburban'], True, 0, self.events_sp)
     assert self.sla.is_enabled
     self._tap(ButtonType.decelCruise)
-    self._step(SPEED_LIMITS['city'], frames=int(1 / DT_MDL), v_ego=SPEED_LIMITS['highway'])
+    self._step(SPEED_LIMITS['suburban'], frames=int(1 / DT_MDL), v_ego=SPEED_LIMITS['highway'])
     assert self.sla.speed_limit_denied
     assert self.sla.output_v_target == SPEED_LIMITS['highway']
 
@@ -802,3 +803,175 @@ class TestSpeedLimitDenyRivian(OpenpilotTestCase):
     self._step_ahead(SPEED_LIMITS['city'], 0., v_ego=SPEED_LIMITS['highway'])
     assert self.sla.speed_limit_pending
     assert self.sla.output_v_target == SPEED_LIMITS['highway']
+
+  # Big drops (BIG_DROP_RATIO): no tap keeps the previous limit, a stalk-down tap takes the new one
+
+  def _step_posted(self, posted, final, frames=1, v_ego=None):
+    """The resolver with an offset: the posted limit and the limit plus its offset."""
+    v_ego = final if v_ego is None else v_ego
+    for _ in range(frames):
+      self.sla.update(True, False, v_ego, 0, SPEED_LIMITS['freeway'], posted, final, True, 0, self.events_sp)
+
+  def test_big_drop_waits_for_a_tap_and_otherwise_keeps_the_limit(self):
+    v_hwy, v_city = SPEED_LIMITS['highway'], SPEED_LIMITS['city']  # 65 -> 35 mph: 46% lower
+    self._drive_at(v_hwy)
+    seen = set()
+    for _ in range(int((CONFIRM_WINDOW - 0.5) / DT_MDL)):
+      seen |= self._step_events(v_city, v_ego=v_hwy)
+      assert self.sla.output_v_target == v_hwy
+    assert self.sla.speed_limit_pending and self.sla.confirm
+    assert self.sla.pending_limit == v_city and self.sla.held_limit == v_hwy
+    assert 0 < self.sla.pending_time_left <= 0.5 + DT_MDL
+    assert EventNameSP.speedLimitDropConfirm in seen
+    assert EventNameSP.speedLimitDropPending not in seen  # no countdown: it doesn't apply on its own
+
+    denied = 0
+    for _ in range(int(30 / DT_MDL)):
+      denied += EventNameSP.speedLimitDenied in self._step_events(v_city, v_ego=v_hwy)
+    assert denied == 1  # said once, when the window ends
+    assert self.sla.speed_limit_denied and self.sla.confirm
+    assert self.sla.output_v_target == v_hwy
+
+  def test_tap_takes_a_big_drop_at_once(self):
+    v_hwy, v_city = SPEED_LIMITS['highway'], SPEED_LIMITS['city']
+    self._drive_at(v_hwy)
+    self._step(v_city, frames=int(2 / DT_MDL), v_ego=v_hwy)
+    self._tap(ButtonType.decelCruise)
+    self._step(v_city, v_ego=v_hwy)
+    assert not self.sla.speed_limit_pending and not self.sla.speed_limit_denied
+    assert self.sla.output_v_target == v_city
+    self._step(v_city, frames=int(30 / DT_MDL), v_ego=v_hwy)  # and it stays taken
+    assert self.sla.output_v_target == v_city
+
+  def test_tap_after_the_window_still_takes_a_big_drop(self):
+    v_hwy, v_city = SPEED_LIMITS['highway'], SPEED_LIMITS['city']
+    for wait in (CONFIRM_WINDOW + 1, DENY_WINDOW + 10):
+      self.openpilot_setup_method()
+      self._drive_at(v_hwy)
+      self._step(v_city, frames=int(wait / DT_MDL), v_ego=v_hwy)
+      assert self.sla.speed_limit_denied
+      self._tap(ButtonType.decelCruise)
+      names = self._step_events(v_city, v_ego=v_hwy)
+      assert not self.sla.speed_limit_denied
+      assert self.sla.output_v_target == v_city
+      assert EventNameSP.speedLimitActive in names
+
+  def test_kept_big_drop_ends_with_the_next_limit(self):
+    v_hwy = SPEED_LIMITS['highway']
+    self._drive_at(v_hwy)
+    self._step(SPEED_LIMITS['city'], frames=int((CONFIRM_WINDOW + 1) / DT_MDL), v_ego=v_hwy)
+    assert self.sla.speed_limit_denied
+    self._step(SPEED_LIMITS['freeway'])
+    assert not self.sla.speed_limit_denied and not self.sla.confirm
+    assert self.sla.output_v_target == SPEED_LIMITS['freeway']
+
+  def test_school_zone_20_on_a_45_road_asks(self):
+    v_45, v_20 = SPEED_LIMITS['suburban'], 20 * CV.MPH_TO_MS
+    self._drive_at(v_45)
+    self._step(v_20, frames=int((CONFIRM_WINDOW + 1) / DT_MDL), v_ego=v_45)
+    assert self.sla.output_v_target == v_45
+
+  def test_ordinary_drops_still_count_down(self):
+    # 49 -> 33 mph is the 12-27 drive's 45 -> 30 with a 10% offset: 33% lower, so the usual 2.5 s and no tap needed
+    for start, limit in ((49, 33), (65, 45), (55, 35), (40, 25)):
+      self.openpilot_setup_method()
+      self._drive_at(start * CV.MPH_TO_MS)
+      self._step(limit * CV.MPH_TO_MS, v_ego=start * CV.MPH_TO_MS)
+      assert self.sla.speed_limit_pending and not self.sla.confirm, (start, limit)
+      self._step(limit * CV.MPH_TO_MS, frames=int((DROP_GRACE_PERIOD + 0.5) / DT_MDL), v_ego=start * CV.MPH_TO_MS)
+      assert self.sla.output_v_target == limit * CV.MPH_TO_MS, (start, limit)
+
+  def test_big_drop_ahead_on_the_map_does_not_ask(self):
+    v_hwy, v_city = SPEED_LIMITS['highway'], SPEED_LIMITS['city']
+    self._drive_at(v_hwy)
+    self._step_ahead(v_city, 600., v_ego=v_hwy)
+    assert not self.sla.speed_limit_pending and self.sla.approaching
+
+  def test_big_drop_already_under_still_asks(self):
+    # a 20 read while crawling would otherwise hold the truck to 20 once it moves on
+    v_45, v_20 = SPEED_LIMITS['suburban'], 20 * CV.MPH_TO_MS
+    self._drive_at(v_45)
+    self._step(v_20, v_ego=v_20 - 1.)
+    assert self.sla.speed_limit_pending and self.sla.confirm
+    assert self.sla.output_v_target == v_45
+
+  def test_tiny_changes_are_ignored(self):
+    v_city = SPEED_LIMITS['city']
+    self._drive_at(v_city)
+    for mph in (33, 34, 36, 37):
+      names = self._step_events(mph * CV.MPH_TO_MS)
+      self._step(mph * CV.MPH_TO_MS, frames=int((DROP_GRACE_PERIOD + 1) / DT_MDL))
+      assert self.sla.output_v_target == v_city, mph
+      assert not self.sla.speed_limit_pending, mph
+      assert not names & {EventNameSP.speedLimitActive, EventNameSP.speedLimitDropPending}, mph
+    self._step(38 * CV.MPH_TO_MS)
+    assert self.sla.output_v_target == 38 * CV.MPH_TO_MS
+
+  def test_posted_limits_leave_the_offset_out(self):
+    mph = CV.MPH_TO_MS
+    self._step_posted(45 * mph, 49 * mph, frames=int(2 / DT_MDL))
+    assert self.sla.output_v_target == 49 * mph and self.sla.posted_limit == 45 * mph
+    self._step_posted(30 * mph, 33 * mph, v_ego=49 * mph)  # the countdown
+    assert self.sla.speed_limit_pending
+    assert self.sla.new_posted_limit == 30 * mph and self.sla.held_posted_limit == 45 * mph
+    assert self.sla.pending_limit == 33 * mph and self.sla.held_limit == 49 * mph
+    self._tap(ButtonType.decelCruise)  # keep 45
+    self._step_posted(30 * mph, 33 * mph, v_ego=49 * mph)
+    assert self.sla.speed_limit_denied
+    assert self.sla.held_posted_limit == 45 * mph and self.sla.new_posted_limit == 30 * mph
+    self._step_posted(0., 33 * mph, v_ego=49 * mph)  # the camera's reading goes blank, the last limit is held
+    assert self.sla.held_posted_limit == 45 * mph
+    self._step_posted(55 * mph, 60 * mph)
+    assert self.sla.posted_limit == 55 * mph and self.sla.held_posted_limit == 0.
+
+
+def _alert(fn, metric=False, brand='rivian', **assist):
+  from types import SimpleNamespace as NS
+  fields = {'vTarget': 0., 'pendingLimit': 0., 'pendingTimeLeft': 0., 'heldLimit': 0., 'denied': False, 'postedLimit': 0.,
+            'heldPostedLimit': 0., 'newPostedLimit': 0., 'confirm': False}
+  resolver = NS(speedLimitLast=assist.pop('speedLimitLast', 0.), distToSpeedLimit=assist.pop('distToSpeedLimit', 0.))
+  fields.update(assist)
+  sm = {'longitudinalPlanSP': NS(speedLimit=NS(assist=NS(**fields), resolver=resolver))}
+  a = fn(NS(brand=brand), None, sm, metric, 0, None)
+  return a.alert_text_1, a.alert_text_2, a.audible_alert
+
+
+def test_alerts_name_the_posted_limit():
+  from openpilot.sunnypilot.selfdrive.selfdrived import events as ev
+  sp = custom.SelfdriveStateSP.AudibleAlert
+  mph = CV.MPH_TO_MS
+  # 12-27 drive: a 45 -> 30 road with a 10% offset read "49" and "33"
+  assert _alert(ev.speed_limit_drop_pending_alert, pendingLimit=33 * mph, newPostedLimit=30 * mph, heldLimit=49 * mph,
+                heldPostedLimit=45 * mph, pendingTimeLeft=1.5)[:2] == ("Speed limit 30 mph in 2 s", "Tap stalk down to keep 45 mph")
+  assert _alert(ev.speed_limit_denied_alert, heldLimit=49 * mph, heldPostedLimit=45 * mph, newPostedLimit=30 * mph,
+                denied=True)[:2] == ("Keeping 45 mph", "Ignoring the new speed limit")
+  assert _alert(ev.speed_limit_active_alert, vTarget=33 * mph, postedLimit=30 * mph)[0] == "Speed limit 30 mph"
+  # slowing for a lower map limit ahead: the target is still near the old limit, the alert names the new one
+  assert _alert(ev.speed_limit_active_alert, vTarget=60 * mph, postedLimit=45 * mph, distToSpeedLimit=300.)[0] == \
+         "Speed limit 45 mph ahead"
+  # a plan without the posted values falls back to the old ones
+  assert _alert(ev.speed_limit_drop_pending_alert, pendingLimit=33 * mph, heldLimit=49 * mph, pendingTimeLeft=2.)[:2] == \
+         ("Speed limit 33 mph in 2 s", "Tap stalk down to keep 49 mph")
+  assert _alert(ev.speed_limit_active_alert, vTarget=33 * mph, speedLimitLast=30 * mph)[0] == "Speed limit 30 mph"
+  assert _alert(ev.speed_limit_active_alert, brand='toyota', postedLimit=30 * mph)[0] == "Auto adjusting to speed limit"
+  assert _alert(ev.speed_limit_drop_pending_alert, pendingLimit=33 * mph, heldLimit=49 * mph)[2] == sp.promptSingleHigh
+
+
+def test_big_drop_alerts():
+  from openpilot.sunnypilot.selfdrive.selfdrived import events as ev
+  sp = custom.SelfdriveStateSP.AudibleAlert
+  mph = CV.MPH_TO_MS
+  assert _alert(ev.speed_limit_drop_confirm_alert, pendingLimit=22 * mph, newPostedLimit=20 * mph, heldLimit=49 * mph,
+                heldPostedLimit=45 * mph, confirm=True) == \
+         ("Speed limit 20 mph: tap stalk down to slow", "Otherwise staying at 45 mph", sp.promptSpeedLimitRaise)
+  assert _alert(ev.speed_limit_denied_alert, heldLimit=49 * mph, heldPostedLimit=45 * mph, newPostedLimit=20 * mph, denied=True,
+                confirm=True)[:2] == ("Staying at 45 mph", "Tap stalk down to slow to 20 mph")
+  assert _alert(ev.speed_limit_drop_confirm_alert, metric=True, pendingLimit=30 / 3.6, newPostedLimit=30 / 3.6, heldLimit=80 / 3.6,
+                heldPostedLimit=80 / 3.6, confirm=True)[:2] == ("Speed limit 30 km/h: tap stalk down to slow",
+                                                                 "Otherwise staying at 80 km/h")
+
+
+def test_big_drop_chime_plays_in_quiet_mode():
+  from openpilot.sunnypilot.selfdrive.ui.quiet_mode import ALERTS_ALWAYS_PLAY
+  sp = custom.SelfdriveStateSP.AudibleAlert
+  assert sp.promptSpeedLimitRaise in ALERTS_ALWAYS_PLAY and sp.promptSingleHigh not in ALERTS_ALWAYS_PLAY

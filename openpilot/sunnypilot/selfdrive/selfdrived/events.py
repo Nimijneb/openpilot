@@ -44,14 +44,24 @@ def _limit_str(v: float, metric: bool) -> str:
   return f"{math.floor(v * (CV.MS_TO_KPH if metric else CV.MS_TO_MPH) + 0.01)} {'km/h' if metric else 'mph'}"
 
 
+def _posted(posted: float, fallback: float) -> float:
+  # Fork: alerts name the posted limit, like the sign, not the limit plus its offset (12-27 drive: "Speed limit 49 mph"
+  # and "Keeping 49 mph" on a 45 road with a 10% offset). A plan from before the posted values existed sends 0.
+  return posted if posted > 0 else fallback
+
+
 def speed_limit_active_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int,
                              personality) -> Alert:
-  assist = sm['longitudinalPlanSP'].speedLimit.assist
+  speed_limit = sm['longitudinalPlanSP'].speedLimit
+  assist = speed_limit.assist
   if CP.brand != 'rivian':
     text = "Auto adjusting to speed limit"
   else:
-    v = assist.vTarget if 0 < assist.vTarget < 250 / 3.6 else assist.heldLimit
-    text = f"Speed limit {_limit_str(v, metric)}" if v > 0 else "Auto adjusting to speed limit"
+    # the limit itself, not Assist's target: that is the limit plus the offset, and part way down the braking curve while
+    # slowing for a lower limit ahead
+    v = assist.postedLimit if assist.postedLimit > 0 else speed_limit.resolver.speedLimitLast
+    ahead = " ahead" if speed_limit.resolver.distToSpeedLimit > 0 else ""
+    text = f"Speed limit {_limit_str(v, metric)}{ahead}" if v > 0 else "Auto adjusting to speed limit"
   return Alert(text, "", AlertStatus.normal, AlertSize.small, Priority.LOW, VisualAlert.none, AudibleAlertSP.promptSingleHigh, 5.)
 
 
@@ -60,17 +70,36 @@ def speed_limit_drop_pending_alert(CP: car.CarParams, CS: car.CarState, sm: mess
   assist = sm['longitudinalPlanSP'].speedLimit.assist
   secs = max(1, int(assist.pendingTimeLeft + 0.99))
   return Alert(
-    f"Speed limit {_limit_str(assist.pendingLimit, metric)} in {secs} s",
-    f"Tap stalk down to keep {_limit_str(assist.heldLimit, metric)}",
+    f"Speed limit {_limit_str(_posted(assist.newPostedLimit, assist.pendingLimit), metric)} in {secs} s",
+    f"Tap stalk down to keep {_limit_str(_posted(assist.heldPostedLimit, assist.heldLimit), metric)}",
     AlertStatus.normal, AlertSize.mid,
     Priority.LOW, VisualAlert.none, AudibleAlertSP.promptSingleHigh, .2)
+
+
+def speed_limit_drop_confirm_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int,
+                                   personality) -> Alert:
+  # Fork (after EVPilot 707ad752): a big drop waits for a stalk-down tap; its chime plays even in Quiet Mode
+  assist = sm['longitudinalPlanSP'].speedLimit.assist
+  return Alert(
+    f"Speed limit {_limit_str(_posted(assist.newPostedLimit, assist.pendingLimit), metric)}: tap stalk down to slow",
+    f"Otherwise staying at {_limit_str(_posted(assist.heldPostedLimit, assist.heldLimit), metric)}",
+    AlertStatus.normal, AlertSize.mid,
+    Priority.LOW, VisualAlert.none, AudibleAlertSP.promptSpeedLimitRaise, .2)
 
 
 def speed_limit_denied_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int,
                              personality) -> Alert:
   assist = sm['longitudinalPlanSP'].speedLimit.assist
+  held = _limit_str(_posted(assist.heldPostedLimit, assist.heldLimit), metric)
+  if assist.confirm and assist.newPostedLimit > 0:
+    # a big drop nobody tapped for
+    return Alert(
+      f"Staying at {held}",
+      f"Tap stalk down to slow to {_limit_str(assist.newPostedLimit, metric)}",
+      AlertStatus.normal, AlertSize.mid,
+      Priority.LOW, VisualAlert.none, AudibleAlertSP.promptSingleLow, 4.)
   return Alert(
-    f"Keeping {_limit_str(assist.heldLimit, metric)}",
+    f"Keeping {held}",
     "Ignoring the new speed limit",
     AlertStatus.normal, AlertSize.mid,
     Priority.LOW, VisualAlert.none, AudibleAlertSP.promptSingleLow, 4.)
@@ -276,6 +305,10 @@ EVENTS_SP: dict[int, dict[str, Alert | AlertCallbackType]] = {
 
   EventNameSP.speedLimitDropPending: {
     ET.WARNING: speed_limit_drop_pending_alert,
+  },
+
+  EventNameSP.speedLimitDropConfirm: {
+    ET.WARNING: speed_limit_drop_confirm_alert,
   },
 
   EventNameSP.speedLimitDenied: {

@@ -61,6 +61,21 @@ DROP_GRACE_PERIOD = 2.5  # secs. Was 5: the truck stayed over a lower limit too 
 # countdown alert: there is nothing to slow for, so "Speed limit 27 mph in 3 s" while doing 25 only adds noise (12-12 drive).
 # The new limit applies at once, and a stalk-down tap within DENY_WINDOW still keeps the previous one.
 DROP_UNDER_LIMIT_MARGIN = 0.5 * CV.MPH_TO_MS
+# Fork (after EVPilot 707ad752, adapted to the stalk): a drop of at least BIG_DROP_RATIO of the previous limit
+# (49 -> 22 or 65 -> 35 mph, not 49 -> 33 or 65 -> 45) doesn't apply on its own. The camera reads school zone signs as
+# plain limits, also when they aren't in force. It waits CONFIRM_WINDOW for a stalk-down tap, which takes it at once; with
+# no tap the previous limit is kept, and a stalk-down tap any time after that still takes the new one, until a different
+# limit is posted. EVPilot asks with the right wheel's + and - buttons, which a stock harness can't see, and it also asks
+# for raises; the fork's raises still apply at once. A lower map limit seen coming (with a distance) doesn't ask: the map
+# doesn't misread school zone signs, and waiting for a tap would only make the truck brake late.
+BIG_DROP_RATIO = 0.4
+CONFIRM_WINDOW = 5.  # secs.
+# Fork (from EVPilot 707ad752): a limit within this of the one being driven is ignored, without an alert, so a sign that
+# reads 1 or 2 mph off the map's doesn't slow or speed the truck by a mile an hour and chime each time.
+MIN_LIMIT_CHANGE = {
+  True: 3,   # km/h
+  False: 2,  # mph
+}
 DENY_BUTTONS = (ButtonType.decelCruise,)
 # Fork (stock-harness Rivian): holding the stalk fully down for 0.5 s while engaged (reported as setCruise) pins the current
 # speed. The pin replaces the limit in effect when it was set (a map limit that's too high, or a town limit held onto an
@@ -139,6 +154,19 @@ class SpeedLimitAssist:
     self._change_seen_ahead = False  # the last limit change came with a distance (a map limit ahead), so no grace
     self._change_under_limit = False  # the truck was already at or under the last limit when it changed, so no grace
     self._limit_before_approach = 0.  # the limit being driven before the approach to a lower one ahead began
+    # Big drops (see BIG_DROP_RATIO)
+    self._raw_before_change = 0.      # the posted limit (with its offset) before the last change
+    self._pending_confirm = False     # the pending limit is a big drop waiting for a stalk-down tap, not a countdown
+    self._confirmed_limit = 0.        # a big drop the driver took with a tap
+    self._denied_unconfirmed = False  # the denied limit is a big drop nobody tapped for: a tap takes it
+    # The same limits as posted, without the speed limit offset, for the alerts and the sign (12-27 drive: the alert said
+    # 49 and 33 mph on a 45 and a 30 road, the limits plus a 10% offset)
+    self._raw_posted = 0.
+    self._posted_before_change = 0.
+    self._applied_posted = 0.
+    self._held_posted = 0.
+    self._pending_posted = 0.
+    self._denied_posted = 0.
 
     # TODO-SP: SLA's own output_a_target for planner
     # Solution functions mapped to respective states
@@ -279,6 +307,33 @@ class SpeedLimitAssist:
     """The limit being driven to instead of the posted one (while a drop is pending or denied), else 0."""
     return self._applied_limit if (self.speed_limit_pending or self.speed_limit_denied) else 0.
 
+  @property
+  def confirm(self) -> bool:
+    """The pending limit is a big drop waiting for a stalk-down tap, or the denied one is a big drop a tap still takes."""
+    return (self.speed_limit_pending and self._pending_confirm) or (self.speed_limit_denied and self._denied_unconfirmed)
+
+  @property
+  def posted_limit(self) -> float:
+    """The posted limit (without the offset) of the limit being driven, 0 if unknown (a pinned speed)."""
+    return self._applied_posted
+
+  @property
+  def held_posted_limit(self) -> float:
+    """held_limit as posted, without the offset."""
+    return self._applied_posted if self.held_limit > 0. else 0.
+
+  @property
+  def new_posted_limit(self) -> float:
+    """The posted limit that is waiting (pending) or being ignored (denied), without the offset, else 0."""
+    if self.speed_limit_pending:
+      return self._pending_posted
+    if self.speed_limit_denied:
+      return self._denied_posted
+    return 0.
+
+  def _limit_conv(self, v: float) -> int:
+    return round(v * (CV.MS_TO_KPH if self.is_metric else CV.MS_TO_MPH))
+
   def _apply_deny(self, speed_limit_final_last: float) -> float:
     """Returns the limit SLA should drive to. On a stock-harness Rivian:
     - a lower posted limit is held off for DROP_GRACE_PERIOD (the previous limit is kept meanwhile), unless the truck is
@@ -291,41 +346,87 @@ class SpeedLimitAssist:
       return speed_limit_final_last
 
     limit = speed_limit_final_last
+    # the posted limit (without the offset) that goes with it: the resolver's current one, else the last one it gave
+    if self._speed_limit > 0.:
+      self._raw_posted = self._speed_limit
+    elif limit <= 0.:
+      self._raw_posted = 0.
+
     if not self.long_enabled:
       # grace, deny and pin only apply while engaged: on (re-)engage the posted limit applies at once
-      self._raw_limit_prev = self._applied_limit = self._limit_before_change = limit
+      self._raw_limit_prev = self._applied_limit = self._limit_before_change = self._raw_before_change = limit
+      self._applied_posted = self._posted_before_change = self._raw_posted
       self._limit_change_frame = -1
       self._denied_limit = self._held_limit = 0.
       self._pending_limit, self._pending_time_left = 0., 0.
+      self._pending_confirm = self._denied_unconfirmed = False
+      self._confirmed_limit = 0.
       self._kept_speed, self._kept_overrides = 0., False
       return limit
 
     if abs(limit - self._raw_limit_prev) > 0.1:
       # measured against what was actually being driven, so a pending or denied limit is never "the previous one"
       self._limit_before_change = self._applied_limit
+      self._posted_before_change = self._applied_posted
+      self._raw_before_change = self._raw_limit_prev
       self._limit_change_frame = self.frame
       self._raw_limit_prev = limit
       self._change_seen_ahead = self._distance > 0.
       self._change_under_limit = self.v_ego <= limit + DROP_UNDER_LIMIT_MARGIN
       self._kept_overrides = False  # a new limit: the pin is only a ceiling from here on
+      self._confirmed_limit = 0.
 
     since_change = (self.frame - self._limit_change_frame) * DT_MDL if self._limit_change_frame >= 0 else float('inf')
-    is_change = limit > 0. and self._limit_before_change > 0. and abs(limit - self._limit_before_change) > 0.1
-    is_drop = is_change and limit < self._limit_before_change
+    before = self._limit_before_change
+    is_change = limit > 0. and before > 0. and abs(limit - before) > 0.1
+    # a limit within MIN_LIMIT_CHANGE of the one being driven is left alone (see MIN_LIMIT_CHANGE)
+    is_tiny = is_change and abs(self._limit_conv(limit) - self._limit_conv(before)) <= MIN_LIMIT_CHANGE[self.is_metric]
+    is_change = is_change and not is_tiny
+    is_drop = is_change and limit < before
+    # measured from the previous posted limit, not a pinned speed (a pin over a stuck town limit isn't a limit)
+    is_big_drop = is_drop and self._raw_before_change - limit >= BIG_DROP_RATIO * self._raw_before_change and \
+                  not self._change_seen_ahead
+    confirmed = is_big_drop and abs(limit - self._confirmed_limit) <= 0.1
 
     # a posted limit other than the denied one ends the deny
     if self.speed_limit_denied and abs(limit - self._denied_limit) > 0.1:
       self._denied_limit = 0.
+      self._denied_unconfirmed = False
+
+    asking = is_big_drop and not confirmed and not self.speed_limit_denied
 
     if undeny:
       self._denied_limit = 0.
+    elif deny and self.is_enabled and (asking or (self.speed_limit_denied and self._denied_unconfirmed)):
+      # a stalk-down tap takes a big drop: while it asks, or after it went by without one
+      self._denied_limit = 0.
+      self._denied_unconfirmed = False
+      self._confirmed_limit = limit
+      confirmed, asking = True, False
     elif deny and self.is_enabled and is_drop and since_change <= DENY_WINDOW:
       self._denied_limit = limit
-      self._held_limit = self._limit_before_change
+      self._held_limit = before
+      self._held_posted = self._posted_before_change
+      self._denied_posted = self._raw_posted
+      self._denied_unconfirmed = False
+      self._confirmed_limit = 0.
     elif deny:
       # back to map and vision limits
       self._denied_limit = 0.
+      self._denied_unconfirmed = False
       self._kept_speed, self._kept_overrides = 0., False
+      if is_big_drop:
+        self._confirmed_limit = limit  # the tap that lets go of the old limit takes the big drop too
+        confirmed, asking = True, False
+
+    if asking and since_change + DT_MDL >= CONFIRM_WINDOW:
+      # no tap: keep the previous limit, until a tap takes the new one or a different one is posted
+      self._denied_limit = limit
+      self._held_limit = before
+      self._held_posted = self._posted_before_change
+      self._denied_posted = self._raw_posted
+      self._denied_unconfirmed = True
+      asking = False
 
     if pin and self.is_enabled:
       speed_conv = CV.MS_TO_KPH if self.is_metric else CV.MS_TO_MPH
@@ -333,24 +434,37 @@ class SpeedLimitAssist:
       if v_pin >= LIMIT_MIN_SPEED:
         self._kept_speed, self._kept_overrides = v_pin, True
         self._denied_limit = 0.  # the pin replaces an earlier deny
+        self._denied_unconfirmed = False
 
+    self._pending_confirm = False
     if self.speed_limit_denied:
-      out = self._held_limit
+      out, posted = self._held_limit, self._held_posted
       self._pending_limit, self._pending_time_left = 0., 0.
     elif self.pin_overrides:
-      out = self._kept_speed
+      out, posted = self._kept_speed, 0.
       self._pending_limit, self._pending_time_left = 0., 0.
-    elif is_drop and since_change < DROP_GRACE_PERIOD and not self._change_seen_ahead and not self._change_under_limit:
-      out = self._limit_before_change
+    elif asking:
+      out, posted = before, self._posted_before_change
+      self._pending_limit, self._pending_time_left = limit, CONFIRM_WINDOW - since_change
+      self._pending_posted = self._raw_posted
+      self._pending_confirm = True
+    elif is_drop and not confirmed and since_change < DROP_GRACE_PERIOD and not self._change_seen_ahead and \
+         not self._change_under_limit:
+      out, posted = before, self._posted_before_change
       self._pending_limit, self._pending_time_left = limit, DROP_GRACE_PERIOD - since_change
+      self._pending_posted = self._raw_posted
+    elif is_tiny:
+      out, posted = before, self._posted_before_change
+      self._pending_limit, self._pending_time_left = 0., 0.
     else:
-      out = limit
+      out, posted = limit, self._raw_posted
       self._pending_limit, self._pending_time_left = 0., 0.
 
     if self.speed_kept:
       out = min(out, self._kept_speed)  # the pin is a ceiling
 
     self._applied_limit = out
+    self._applied_posted = posted
     return out
 
   def _get_button_release(self, req_plus: bool, req_minus: bool) -> bool:
@@ -566,7 +680,7 @@ class SpeedLimitAssist:
 
     if self.is_enabled:
       if self.speed_limit_pending:
-        events_sp.add(EventNameSP.speedLimitDropPending)
+        events_sp.add(EventNameSP.speedLimitDropConfirm if self._pending_confirm else EventNameSP.speedLimitDropPending)
       if self.speed_limit_denied and not self._denied_prev:
         events_sp.add(EventNameSP.speedLimitDenied)
       if self.speed_kept and abs(self._kept_speed - self._kept_prev) > 0.1:

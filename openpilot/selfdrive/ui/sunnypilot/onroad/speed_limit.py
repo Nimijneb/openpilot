@@ -155,8 +155,10 @@ class SpeedLimitRenderer(Widget, SpeedLimitAlertRenderer):
       self.speed_limit_assist_state = assist.state
       # Fork (stock-harness Rivian): while a lower limit is pending or a change was denied, show the limit
       # actually being driven to rather than the newly posted one.
+      # The sign shows the held limit as posted (without the offset), like any other limit.
       if assist.heldLimit > 0:
-        self.speed_limit_last = assist.heldLimit * self.speed_conv
+        held_posted = assist.heldPostedLimit if assist.heldPostedLimit > 0 else assist.heldLimit
+        self.speed_limit_last = held_posted * self.speed_conv
         self.speed_limit_final_last = assist.heldLimit * self.speed_conv
 
     if sm.updated["liveMapDataSP"]:
