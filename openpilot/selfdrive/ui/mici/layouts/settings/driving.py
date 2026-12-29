@@ -100,6 +100,8 @@ class DrivingLayoutMici(NavScroller):
     jetlink_badge_toggle = BigParamControl("show jetlink badge", "ShowJetlinkBadge",
                                            description="Show the Jetlink J in the bottom left corner while driving.\n" +
                                                        "Its color shows the link's state.")
+    post_drive_toggle = BigParamControl("post-drive screen", "PostDriveScreen",
+                                        description="Show your route and how much openpilot drove\nafter you shift to Park.")
     # EVPilot: eyes instead of the road view
     self._evie_mode_toggle = BigMultiParamToggle("evie mode", "EvieMode", ["off", "with riview", "always"],
                                                  description="Friendly eyes instead of the road view. They follow the drive,\n" +
@@ -134,6 +136,7 @@ class DrivingLayoutMici(NavScroller):
       self._evie_mode_toggle,
       self._evie_style_toggle,
       evie_speed_pills_toggle,
+      post_drive_toggle,
       always_on_dm_toggle,
       ldw_toggle,
       green_light_chime,
@@ -149,6 +152,7 @@ class DrivingLayoutMici(NavScroller):
       ("AlwaysShowSetSpeed", always_show_set_speed_toggle),
       ("ShowJetlinkBadge", jetlink_badge_toggle),
       ("EvieSpeedPills", evie_speed_pills_toggle),
+      ("PostDriveScreen", post_drive_toggle),
       ("AlwaysOnDM", always_on_dm_toggle),
       ("GreenLightAlert", green_light_chime),
       ("OpenpilotEnabledToggle", enable_openpilot),
