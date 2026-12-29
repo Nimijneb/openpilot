@@ -460,16 +460,18 @@ class TestSpeedLimitDenyRivian(OpenpilotTestCase):
     assert not self.sla.speed_limit_pending
     assert self.sla.output_v_target == SPEED_LIMITS['highway']
 
-  def test_tap_after_higher_limit_does_not_deny(self):
-    # 12-22 drive: a stalk-down tap 7 s after 35 -> 45 mph denied the rise and slowed the truck to 38 mph on a 45 road
+  def test_tap_7_s_after_higher_limit_keeps_the_previous_one(self):
+    # 12-22 drive: a stalk-down tap 7 s after 35 -> 45 mph held 38 mph on a 45 road, so taps after a raise were ignored
+    # for a while. After the 12-28 drive (see test_vail_frontage_road_taps_keep_the_limit) the driver chose to have them
+    # keep the previous limit for the full RAISE_DENY_WINDOW, this case included.
     self._drive_at(SPEED_LIMITS['city'])
     self._step(SPEED_LIMITS['highway'], frames=int(7 / DT_MDL))
     self._tap(ButtonType.decelCruise)
     names = self._step_events(SPEED_LIMITS['highway'])
-    assert not self.sla.speed_limit_denied
-    assert EventNameSP.speedLimitDenied not in names
-    assert self.sla.held_limit == 0.
-    assert self.sla.output_v_target == SPEED_LIMITS['highway']
+    assert self.sla.speed_limit_denied
+    assert EventNameSP.speedLimitDenied in names
+    assert self.sla.held_limit == SPEED_LIMITS['city']
+    assert self.sla.output_v_target == SPEED_LIMITS['city']
 
   def test_first_limit_applies_at_once(self):
     self._step(0., frames=int(2 / DT_MDL), v_ego=SPEED_LIMITS['highway'])
