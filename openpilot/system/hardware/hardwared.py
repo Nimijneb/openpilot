@@ -581,7 +581,7 @@ def hardware_thread(end_event, hw_queue) -> None:
     capped = shutdown_since is not None and time.monotonic() - shutdown_since > JETLINK_SHUTDOWN_CAP_S
     wanted = HOOKS.shutdown_step(should_shutdown, f"offroad since {off_ts}")
     if wanted or capped:
-      cloudlog.warning(f"shutting device down, offroad since {off_ts}")
+      cloudlog.warning(f"shutting device down, offroad since {off_ts}, unattended start {power_monitor.unattended_start}")
       params.put_bool("DoShutdown", True, block=True)
     elif not should_shutdown and not HOOKS.shutdown_pending():
       shutdown_since = None  # the car came back with nothing asked: stop counting, and unblock a drive start
