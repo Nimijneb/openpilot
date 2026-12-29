@@ -25,7 +25,8 @@ from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit import PCM_LONG_REQ
   LIMIT_APPROACH_DECEL, LIMIT_APPROACH_MARGIN, approach_speed
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.common import Mode
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_assist import SpeedLimitAssist, \
-  PRE_ACTIVE_GUARD_PERIOD, ACTIVE_STATES, CRUISE_BUTTON_CONFIRM_HOLD, DENY_WINDOW, DROP_GRACE_PERIOD, CONFIRM_WINDOW
+  PRE_ACTIVE_GUARD_PERIOD, ACTIVE_STATES, CRUISE_BUTTON_CONFIRM_HOLD, DENY_WINDOW, RAISE_DENY_WINDOW, \
+  DROP_GRACE_PERIOD, CONFIRM_WINDOW
 from openpilot.sunnypilot.selfdrive.selfdrived.button_state_tracker import ButtonStateTracker
 from openpilot.sunnypilot.selfdrive.selfdrived.events import EventsSP
 from openpilot.common.test import OpenpilotTestCase
@@ -923,6 +924,213 @@ class TestSpeedLimitDenyRivian(OpenpilotTestCase):
     assert self.sla.held_posted_limit == 45 * mph
     self._step_posted(55 * mph, 60 * mph)
     assert self.sla.posted_limit == 55 * mph and self.sla.held_posted_limit == 0.
+
+  # Raises (RAISE_DENY_WINDOW): a higher limit applies at once, and a stalk-down tap goes back to the previous one
+
+  def test_vail_frontage_road_taps_keep_the_limit(self):
+    # 12-28 drive, build 63, 3:44 PM: on South Frontage Road East the camera read I-70's sign, 45 -> 65 mph (49 -> 71
+    # with the 10% offset). The driver tapped the stalk down 2.5 s and 4 s later at about 49 mph, and nothing happened.
+    mph = CV.MPH_TO_MS
+    v_ego = 49 * mph
+    self._step_posted(45 * mph, 49 * mph, frames=int(2 / DT_MDL), v_ego=v_ego)
+    denied = 0
+    for i in range(int(30 / DT_MDL)):
+      if i in (int(2.5 / DT_MDL), int(4 / DT_MDL)):
+        self._tap(ButtonType.decelCruise)
+      self.events_sp.clear()
+      self._step_posted(65 * mph, 71 * mph, v_ego=v_ego)
+      denied += EventNameSP.speedLimitDenied in self._event_names()
+      if i < int(2.5 / DT_MDL):
+        assert self.sla.output_v_target == 71 * mph  # a raise still applies at once
+      else:
+        assert self.sla.speed_limit_denied and not self.sla.confirm
+        assert self.sla.output_v_target == 49 * mph
+    assert denied == 1  # "Keeping 45 mph", said on the first tap; the second changes nothing
+    assert self.sla.held_posted_limit == 45 * mph and self.sla.new_posted_limit == 65 * mph
+
+    self.events_sp.clear()
+    self._step_posted(45 * mph, 49 * mph, v_ego=v_ego)  # the camera reads the road's own sign again
+    assert not self.sla.speed_limit_denied and not self.sla.speed_limit_pending
+    assert self.sla.output_v_target == 49 * mph
+
+  def test_tap_keeps_the_limit_until_the_raise_window_ends(self):
+    v_city, v_45 = SPEED_LIMITS['city'], SPEED_LIMITS['suburban']
+    for wait, kept in ((0.5, True), (RAISE_DENY_WINDOW - 0.5, True), (RAISE_DENY_WINDOW + 0.5, False)):
+      self.openpilot_setup_method()
+      self._drive_at(v_city)
+      self._step(v_45, frames=int(wait / DT_MDL), v_ego=v_city)
+      self._tap(ButtonType.decelCruise)
+      self._step(v_45, v_ego=v_city)
+      assert self.sla.speed_limit_denied == kept, wait
+      assert self.sla.output_v_target == (v_city if kept else v_45), wait
+
+  def test_later_tap_takes_a_kept_raise(self):
+    v_city, v_45 = SPEED_LIMITS['city'], SPEED_LIMITS['suburban']
+    self._drive_at(v_city)
+    self._step(v_45, frames=int(2 / DT_MDL), v_ego=v_city)
+    self._tap(ButtonType.decelCruise)
+    self._step(v_45, frames=int(RAISE_DENY_WINDOW / DT_MDL), v_ego=v_city)
+    assert self.sla.output_v_target == v_city
+    self._tap(ButtonType.decelCruise)
+    names = self._step_events(v_45, v_ego=v_city)
+    assert not self.sla.speed_limit_denied
+    assert self.sla.output_v_target == v_45
+    assert EventNameSP.speedLimitActive in names  # the driver is told the higher limit applies
+
+  def test_two_raises_in_a_row_go_back_one(self):
+    v_city, v_45, v_hwy = SPEED_LIMITS['city'], SPEED_LIMITS['suburban'], SPEED_LIMITS['highway']
+    self._drive_at(v_city)
+    self._step(v_45, frames=int(3 / DT_MDL), v_ego=v_city)
+    self._step(v_hwy, frames=int(1 / DT_MDL), v_ego=v_city)
+    for _ in range(2):  # a second tap doesn't step back further
+      self._tap(ButtonType.decelCruise)
+      self._step(v_hwy, v_ego=v_city)
+      assert self.sla.output_v_target == v_45
+
+  def test_raise_after_a_kept_raise_goes_back_to_the_kept_limit(self):
+    v_city, v_45, v_hwy = SPEED_LIMITS['city'], SPEED_LIMITS['suburban'], SPEED_LIMITS['highway']
+    self._drive_at(v_city)
+    self._step(v_45, frames=5, v_ego=v_city)
+    self._tap(ButtonType.decelCruise)
+    self._step(v_45, v_ego=v_city)
+    self._step(v_hwy, v_ego=v_city)  # a different sign: it applies, as after any kept limit
+    assert self.sla.output_v_target == v_hwy
+    self._tap(ButtonType.decelCruise)
+    self._step(v_hwy, v_ego=v_city)
+    assert self.sla.output_v_target == v_city
+
+  def test_raise_after_a_waiting_big_drop(self):
+    v_city, v_45, v_hwy, v_fwy = (SPEED_LIMITS[k] for k in ('city', 'suburban', 'highway', 'freeway'))
+    # above the limit being driven: a raise from that one
+    self._drive_at(v_hwy)
+    self._step(v_city, frames=int(2 / DT_MDL), v_ego=v_hwy)
+    assert self.sla.speed_limit_pending and self.sla.confirm
+    self._step(v_fwy, v_ego=v_hwy)
+    assert self.sla.output_v_target == v_fwy
+    self._tap(ButtonType.decelCruise)
+    self._step(v_fwy, v_ego=v_hwy)
+    assert self.sla.speed_limit_denied and self.sla.output_v_target == v_hwy
+
+    # above the big drop but under the limit being driven: still an ordinary drop, with its countdown and its tap
+    self.openpilot_setup_method()
+    self._drive_at(v_hwy)
+    self._step(v_city, frames=int(2 / DT_MDL), v_ego=v_hwy)
+    self._step(v_45, v_ego=v_hwy)
+    assert self.sla.speed_limit_pending and not self.sla.confirm
+    self._tap(ButtonType.decelCruise)
+    self._step(v_45, v_ego=v_hwy)
+    assert self.sla.speed_limit_denied and self.sla.output_v_target == v_hwy
+
+    # after the big drop was taken with a tap, the next raise goes back to it
+    self.openpilot_setup_method()
+    self._drive_at(v_hwy)
+    self._step(v_city, frames=5, v_ego=v_hwy)
+    self._tap(ButtonType.decelCruise)
+    self._step(v_city, frames=5, v_ego=v_hwy)
+    assert self.sla.output_v_target == v_city
+    self._step(v_45, frames=5, v_ego=v_city)
+    self._tap(ButtonType.decelCruise)
+    self._step(v_45, v_ego=v_city)
+    assert self.sla.speed_limit_denied and self.sla.output_v_target == v_city
+
+  def test_drop_after_a_kept_raise_is_measured_from_the_kept_limit(self):
+    # 45 kept over a misread 65, then a real 30: 33% under the 45, so the usual countdown, not the big-drop question
+    v_45, v_30 = SPEED_LIMITS['suburban'], 30 * CV.MPH_TO_MS
+    self._drive_at(v_45)
+    self._step(SPEED_LIMITS['highway'], frames=5, v_ego=v_45)
+    self._tap(ButtonType.decelCruise)
+    self._step(SPEED_LIMITS['highway'], frames=5, v_ego=v_45)
+    self._step(v_30, v_ego=v_45)
+    assert self.sla.speed_limit_pending and not self.sla.confirm
+    self._step(v_30, frames=int((DROP_GRACE_PERIOD + 0.5) / DT_MDL), v_ego=v_45)
+    assert self.sla.output_v_target == v_30
+
+  def test_pin_and_raise(self):
+    v_city, v_hwy, v_pin = SPEED_LIMITS['city'], SPEED_LIMITS['highway'], 47 * CV.MPH_TO_MS
+    # a pinned speed that a raise can't lift: the tap clears the pin, as its alert says; the next one goes back to it
+    self._pin_at(v_city, v_pin)
+    self._step(v_hwy, frames=int(1 / DT_MDL), v_ego=v_pin)
+    self._tap(ButtonType.decelCruise)
+    self._step(v_hwy, v_ego=v_pin)
+    assert not self.sla.speed_kept and not self.sla.speed_limit_denied
+    assert self.sla.output_v_target == v_hwy
+    self._tap(ButtonType.decelCruise)
+    self._step(v_hwy, v_ego=v_pin)
+    assert abs(self.sla.output_v_target - v_pin) < 0.01
+    assert self.sla.held_posted_limit == 0.  # not a limit: the alert falls back to the speed itself
+
+    # a hold after the raise pins the speed, and the tap after that clears it
+    self.openpilot_setup_method()
+    self._drive_at(v_city)
+    self._step(v_hwy, frames=int(1 / DT_MDL), v_ego=v_pin)
+    self._tap(ButtonType.setCruise)
+    self._step(v_hwy, frames=5, v_ego=v_pin)
+    assert self.sla.pin_overrides and abs(self.sla.output_v_target - v_pin) < 0.01
+    self._tap(ButtonType.decelCruise)
+    self._step(v_hwy, v_ego=v_pin)
+    assert not self.sla.speed_kept and self.sla.output_v_target == v_hwy
+
+    # a hold replaces a kept limit
+    self._tap(ButtonType.decelCruise)
+    self._step(v_hwy, v_ego=v_pin)
+    assert self.sla.output_v_target == v_city
+    self._tap(ButtonType.setCruise)
+    self._step(v_hwy, v_ego=v_pin)
+    assert not self.sla.speed_limit_denied and abs(self.sla.output_v_target - v_pin) < 0.01
+
+  def test_raise_under_a_pin_goes_back_to_the_lower_limit(self):
+    # pinned at 65, a 50 and then a 60 under it: the pin isn't what the truck drives, so the tap keeps 50
+    v_50, v_60, v_pin = 50 * CV.MPH_TO_MS, 60 * CV.MPH_TO_MS, SPEED_LIMITS['highway']
+    self._pin_at(SPEED_LIMITS['freeway'], v_pin)
+    self._step(v_50, frames=int((DROP_GRACE_PERIOD + 0.5) / DT_MDL), v_ego=v_pin)
+    assert self.sla.output_v_target == v_50
+    self._step(v_60, frames=5, v_ego=v_50)
+    self._tap(ButtonType.decelCruise)
+    self._step(v_60, v_ego=v_50)
+    assert self.sla.speed_limit_denied and self.sla.speed_kept
+    assert self.sla.output_v_target == v_50
+
+  def test_raise_during_an_approach_goes_back_to_the_limit_before_it(self):
+    # slowing from 65 for a 35 ahead when the limit becomes 75: the tap keeps 65, not the 35 the truck never reached
+    v_city, v_hwy, v_fwy = SPEED_LIMITS['city'], SPEED_LIMITS['highway'], SPEED_LIMITS['freeway']
+    self._drive_at(v_hwy)
+    self._step_ahead(v_city, 300., frames=5, v_ego=v_hwy)
+    assert self.sla.approaching
+    self._step(v_fwy, v_ego=v_hwy)
+    self._tap(ButtonType.decelCruise)
+    self._step(v_fwy, v_ego=v_hwy)
+    assert self.sla.speed_limit_denied
+    assert self.sla.output_v_target == v_hwy and self.sla.held_posted_limit == v_hwy
+
+    # and back to 65 itself isn't a raise: the tap has nothing to keep
+    self.openpilot_setup_method()
+    self._drive_at(v_hwy)
+    self._step_ahead(v_city, 300., frames=5, v_ego=v_hwy)
+    self._step(v_hwy, frames=5)
+    self._tap(ButtonType.decelCruise)
+    self._step(v_hwy)
+    assert not self.sla.speed_limit_denied and self.sla.output_v_target == v_hwy
+
+  def test_kept_raise_ends_on_disengage(self):
+    v_city, v_45 = SPEED_LIMITS['city'], SPEED_LIMITS['suburban']
+    self._drive_at(v_city)
+    self._step(v_45, frames=5, v_ego=v_city)
+    self._tap(ButtonType.decelCruise)
+    self._step(v_45, v_ego=v_city)
+    assert self.sla.speed_limit_denied
+    self.sla.update(False, False, v_city, 0, SPEED_LIMITS['freeway'], v_45, v_45, True, 0, self.events_sp)
+    self._step(v_45, frames=int(2 / DT_MDL), v_ego=v_city)
+    assert not self.sla.speed_limit_denied and self.sla.output_v_target == v_45
+
+  def test_raise_deny_is_rivian_only(self):
+    self.car_name = DEFAULT_CAR
+    self.openpilot_setup_method()
+    self.sla.state = SpeedLimitAssistState.active
+    self._step(SPEED_LIMITS['city'], frames=5)
+    self._step(SPEED_LIMITS['suburban'], frames=5)
+    self._tap(ButtonType.decelCruise)
+    self._step(SPEED_LIMITS['suburban'])
+    assert not self.sla.speed_limit_denied
 
 
 def _alert(fn, metric=False, brand='rivian', **assist):
