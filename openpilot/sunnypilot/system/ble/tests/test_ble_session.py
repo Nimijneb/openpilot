@@ -413,6 +413,19 @@ class TestRpcOverSession(OpenpilotTestCase):
     refused = phone.rpc("params.set", 0.0, {"values": {"CarParamsSP": "y", "BluetoothAllowed": False}})
     assert refused["error"]["code"] == -32001 and h.params.data["CarParamsSP"] == "x"
 
+  def test_params_set_refuses_parked_only_settings_while_driving(self, mocker):
+    # fork: the same rule as sunnylinkd.saveParams, and an unset IsOffroad reads as driving
+    h, phone = self.session(mocker)
+    h.params.data.update({"Mads": False, "SpeedLimitOffset": 0})
+    h.params.known |= {"Mads", "SpeedLimitOffset"}
+    for driving in (None, False):
+      h.params.data["IsOffroad"] = driving
+      refused = phone.rpc("params.set", 0.0, {"values": {"Mads": True, "SpeedLimitOffset": 5}})
+      assert refused["error"]["code"] == -32001 and "Mads" in refused["error"]["message"]
+      assert (h.params.get("Mads"), h.params.get("SpeedLimitOffset")) == (False, 0)
+    h.params.put_bool("IsOffroad", True)
+    assert phone.rpc("params.set", 0.0, {"values": {"Mads": True}})["result"] == {"ok": ["Mads"]}
+
   def test_params_get_refuses_local_keys(self, mocker):
     _, phone = self.session(mocker)
     refused = phone.rpc("params.get", 0.0, {"keys": ["DongleId", "SunnylinkLocalBleGrants"]})

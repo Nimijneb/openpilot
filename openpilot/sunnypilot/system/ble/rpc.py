@@ -11,15 +11,24 @@ import json
 
 from openpilot.common.hardware import HARDWARE
 from openpilot.common.params import ParamKeyType
+from openpilot.common.swaglog import cloudlog
 from openpilot.common.version import get_version
 from openpilot.sunnypilot.sunnylink.athena.params_guard import BLOCKED_PARAMS, is_local_param
 from openpilot.sunnypilot.models.model_name import DEFAULT_BIG_MODEL, DEFAULT_MODEL
 from openpilot.sunnypilot.sunnylink.capabilities import CAPABILITY_LABELS, CAR_CAPABILITY_FIELDS, generate_capabilities
+from openpilot.sunnypilot.sunnylink.offroad_only import load_offroad_only_params
 from openpilot.sunnypilot.sunnylink.tools.generate_settings_schema import generate_schema
 from openpilot.sunnypilot.system.ble.telemetry import AVAILABLE_TOPICS
 
 # what sunnylink's getParams reports for a key that was never set and has no default
 UNSET_VALUES = {ParamKeyType.BOOL: False, ParamKeyType.INT: 0, ParamKeyType.FLOAT: 0.0, ParamKeyType.STRING: "", ParamKeyType.JSON: {}}
+
+# fork: settings the schema marks parked-only stay parked-only over Bluetooth too, like sunnylinkd.saveParams
+try:
+  OFFROAD_ONLY_PARAMS: frozenset[str] = load_offroad_only_params()
+except Exception:
+  cloudlog.exception("bluetooth: failed to load settings_ui.json for parked-only enforcement")
+  OFFROAD_ONLY_PARAMS = frozenset()
 
 METHOD_NOT_FOUND = -32601
 INVALID_REQUEST = -32600
@@ -236,6 +245,9 @@ class Rpc:
       raise _refused("values must be an object")
     self._check_keys(list(values))
     self._check_known(list(values))
+    # an unset IsOffroad reads as driving
+    if not self._params.get_bool("IsOffroad") and (parked_only := sorted(OFFROAD_ONLY_PARAMS & values.keys())):
+      raise _refused(f"{', '.join(parked_only)} can only be changed while parked")
     for key, value in values.items():
       try:
         self._params.python2cpp(type(value), self._params.get_type(key), value, key)
