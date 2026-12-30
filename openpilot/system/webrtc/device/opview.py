@@ -39,6 +39,11 @@ POWER_SPLIT_ADDR = 0x1E0
 POWER_SPLIT_ZERO = 30150
 POWER_SPLIT_GAP_S = 0.1
 
+# the outside air temperature (BCM_Status 0x315, BCM_AmbientAirTemperature: byte 1, signed, 1 °C) on the car bus, 10 a
+# second. Rivian's cloud leaves exterior_temperature out (it's optional there), so RiView's OUTSIDE comes from here
+AMBIENT_ADDR = 0x315
+AMBIENT_FRESH_S = 30.0
+
 
 def power_split(can_msgs: Any) -> dict[str, int] | None:
   """{front, rear} relative to zero torque from a can message's frames, or None when 0x1E0 isn't in them"""
@@ -46,6 +51,15 @@ def power_split(can_msgs: Any) -> dict[str, int] | None:
     if c.address == POWER_SPLIT_ADDR and c.src == 0 and len(c.dat) >= 8:
       d = c.dat
       return {"front": ((d[6] << 8) | d[7]) - POWER_SPLIT_ZERO, "rear": ((d[4] << 8) | d[5]) - POWER_SPLIT_ZERO}
+  return None
+
+
+def outside_temp(can_msgs: Any) -> int | None:
+  """the outside air temperature in °C from a can message's frames, or None when 0x315 isn't in them"""
+  for c in can_msgs:
+    if c.address == AMBIENT_ADDR and c.src == 0 and len(c.dat) >= 2:
+      t = c.dat[1] - 256 if c.dat[1] > 127 else c.dat[1]
+      return t if -60 <= t <= 100 else None
   return None
 
 
@@ -94,6 +108,8 @@ class OpviewOutgoingMessageProxy(CerealOutgoingMessageProxy):
   """Upstream's JSON proxy, with each service rate-capped and slimmed to what the app reads, a periodic
   opviewParams message with the UI settings the app cannot otherwise see, and data-health logging."""
 
+  _outside: tuple[int, float] | None = None  # the outside temperature from CAN, and when (monotonic)
+
   def __init__(self, services: list[str], enabled: bool = True):
     super().__init__(services, enabled, raw=False)
     self.params = Params()
@@ -102,7 +118,7 @@ class OpviewOutgoingMessageProxy(CerealOutgoingMessageProxy):
     self._car: tuple[str, int, str] | None = None
     self._last_split_sent = 0.
     self._live_mtime: float | None = None
-    self._can = messaging.sub_sock("can", conflate=True)  # only the newest, for the Rivian power split
+    self._can = messaging.sub_sock("can", conflate=True)  # only the newest, for the Rivian power split and outside temperature
     # data health, for the saved logs (swaglog): a frozen opview overlay can then be traced to the comma or not
     self._stats = {"sent": 0, "queued": 0, "closed": 0, "failures": 0, "bytes": 0}
     self._last_stats_log = time.monotonic()
@@ -205,6 +221,8 @@ class OpviewOutgoingMessageProxy(CerealOutgoingMessageProxy):
     if data is None:
       return
     self._live_mtime = mtime
+    if self._outside is not None and time.monotonic() - self._outside[1] < AMBIENT_FRESH_S:
+      data["outsideC"] = self._outside[0]
     at = data.get("at")
     # the bridge stamps its frames with the epoch time, so the age is taken on that clock
     data["ageS"] = round(max(time.time() - at, 0.0), 1) if isinstance(at, (int, float)) else None  # noqa: TID251
@@ -218,6 +236,9 @@ class OpviewOutgoingMessageProxy(CerealOutgoingMessageProxy):
     split = power_split(msg.can) if msg is not None else None
     if split is not None:
       self._send(json.dumps({"type": "powerSplit", "logMonoTime": msg.logMonoTime, "valid": True, "data": split}).encode())
+    outside = outside_temp(msg.can) if msg is not None else None
+    if outside is not None:
+      self._outside = (outside, now)
 
   def update(self):
     # this is blocking in async context...

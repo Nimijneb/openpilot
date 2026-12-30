@@ -12,12 +12,13 @@ from opendbc.car.structs import car
 from opendbc.sunnypilot.car.interfaces import alpha_long_available, has_bsm
 from openpilot.common.params import Params
 from openpilot.selfdrive.ui.sunnypilot.layouts.settings.display import OnroadBrightness
+from openpilot.selfdrive.ui.sunnypilot.post_drive.recorder import DriveRecorder
 from openpilot.sunnypilot.models.helpers import ACTIVE_BUNDLE_KEYS, get_active_source
+from openpilot.sunnypilot.selfdrive.ui.engagement import engagement_status
 from openpilot.sunnypilot.sunnylink.sunnylink_state import SunnylinkState
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.sunnypilot.widgets.screen_saver import ScreenSaverSP
 
-OpenpilotState = log.SelfdriveState.OpenpilotState
 MADSState = custom.ModularAssistiveDrivingSystem.ModularAssistiveDrivingSystemState
 
 ONROAD_BRIGHTNESS_TIMER_PAUSED = -1
@@ -47,6 +48,8 @@ class UIStateSP:
   chestnut_active: bool | None
   chestnut_loading: bool
   is_offroad: Callable[[], bool]
+  started: bool
+  sm: messaging.SubMaster
 
   def __init__(self):
     self.params = Params()
@@ -63,6 +66,9 @@ class UIStateSP:
 
     self.screensaver = ScreenSaverSP(params=self.params)
     self.screensaver_enabled: bool = False
+
+    self.drive_recorder = DriveRecorder()
+    self.post_drive_screen: bool = True
 
     self.active_bundle = None
     self.model_runner_tinygrad: bool = False
@@ -108,6 +114,7 @@ class UIStateSP:
       self.sunnylink_state.start()
     else:
       self.sunnylink_state.stop()
+    self.drive_recorder.update(self.started, self.sm)
 
   def onroad_brightness_handle_alerts(self, _ui_state, alert):
     if not _ui_state.received_since_started("carState"):
@@ -154,42 +161,7 @@ class UIStateSP:
         return mads.enabled and mads.state != MADSState.paused
     return _ui_state.status.value in ("engaged", "lat_only")
 
-  @staticmethod
-  def update_status(ss, ss_sp, onroad_evt) -> str:
-    state = ss.state
-    mads = ss_sp.mads
-    mads_state = mads.state
-
-    if state == OpenpilotState.preEnabled:
-      return "override"
-
-    if state == OpenpilotState.overriding:
-      if not mads.available:
-        return "override"
-
-      if any(e.overrideLongitudinal for e in onroad_evt):
-        return "override"
-
-    if mads_state in (MADSState.paused, MADSState.overriding):
-      return "override"
-
-    # MADS specific statuses
-    if not mads.available:
-      return "engaged" if ss.enabled else "disengaged"
-
-    if not mads.enabled and not ss.enabled:
-      return "disengaged"
-
-    if mads.enabled and ss.enabled:
-      return "engaged"
-
-    if mads.enabled:
-      return "lat_only"
-
-    if ss.enabled:
-      return "long_only"
-
-    return "disengaged"
+  update_status = staticmethod(engagement_status)
 
   def update_params(self) -> None:
     CP_SP_bytes = self.params.get("CarParamsSPPersistent")
@@ -221,6 +193,7 @@ class UIStateSP:
     self.evie_speed_pills = self.params.get_bool("EvieSpeedPills")
     self.onroad_brightness = int(float(self.params.get("OnroadScreenOffBrightness", return_default=True)))
     self.onroad_brightness_timer_param = self.params.get("OnroadScreenOffTimer", return_default=True)
+    self.post_drive_screen = self.params.get("PostDriveScreen", return_default=True)
     self.rainbow_path = self.params.get_bool("RainbowMode")
     self.road_name_toggle = self.params.get_bool("RoadNameToggle")
     self.rocket_fuel = self.params.get_bool("RocketFuel")
