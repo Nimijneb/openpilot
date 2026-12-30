@@ -55,8 +55,9 @@ void set_power_save_state(bool enable) {
   }
 }
 
+#ifdef ALLOW_DEBUG
+// only on request, for tests
 #ifdef STM32F4
-// only used by cuatro and for testing
 static void enter_stop_mode(void) {
   NVIC_SystemReset();
 }
@@ -134,8 +135,8 @@ static void enter_stop_mode(void) {
   // don't wake up on SPI chip select (EXTI11, shares an IRQ with FDCAN3 RX)
   register_clear_bits(&(EXTI->IMR1), (1UL << 11));
 
-  // clear pending EXTI
-  EXTI->PR1 = (1U << 1) | (1U << 4) | can_exti_line;
+  // clear pending EXTI, including a chip select from before it was masked
+  EXTI->PR1 = (1U << 1) | (1U << 4) | (1UL << 11) | can_exti_line;
 
   // reset if ignition just came on before going to sleep
   if (harness_check_ignition()) {
@@ -171,6 +172,7 @@ static void enter_stop_mode(void) {
 
   NVIC_SystemReset();
 }
+#endif
 #endif
 
 #endif  // BOARD_SYS_POWER_SAVING_H
