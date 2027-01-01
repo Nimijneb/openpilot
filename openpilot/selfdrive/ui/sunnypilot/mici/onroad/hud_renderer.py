@@ -95,7 +95,7 @@ class HudRendererSP(HudRenderer):
     y = rect.y + rect.height - (TORQUE_BAR_CLEARANCE if self._chip_inset else JETLINK_MARGIN) - badge
     # lift above the model source icon while it shows; with the inset the badge is already right of it. The icon's fade
     # stops updating once it has no icon, so it only counts while there is one.
-    if self._chip_inset == 0 and ui_state.chestnut_state in MODEL_ICON_STATES:
+    if self._chip_inset == 0 and ui_state.big_model_icon_state in MODEL_ICON_STATES:
       y -= (MODEL_ICON_BOTTOM + MODEL_ICON_HEIGHT + JETLINK_ICON_GAP - JETLINK_MARGIN) * self._chestnut_alpha_filter.x
     return rl.Rectangle(x, y, badge, badge)
 
