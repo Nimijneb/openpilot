@@ -111,6 +111,7 @@ class SpeedLimitAssist:
     set_speed_limit_assist_availability(self.CP, self.CP_SP, self.params)
     self._mode_assist = self.params.get("SpeedLimitMode", return_default=True) == Mode.assist
     self._paused = False
+    self.accepted_ceiling: float | None = None
     self.guarded = False  # selected by the stock-harness planner only
     self.accept_request = False
     self.enabled = self._mode_assist
@@ -395,7 +396,7 @@ class SpeedLimitAssist:
     elif limit <= 0.:
       self._raw_posted = 0.
 
-    if not self.long_enabled:
+    if not self.long_enabled or (self.guarded and not self.enabled):
       # grace, deny and pin only apply while engaged: on (re-)engage the posted limit applies at once
       self._raw_limit_prev = self._applied_limit = self._limit_before_change = self._raw_before_change = limit
       self._applied_posted = self._posted_before_change = self._raw_posted
@@ -407,6 +408,14 @@ class SpeedLimitAssist:
       self._kept_speed, self._kept_overrides = 0., False
       return limit
 
+    # The raw reading still identifies a sign change. An unaccepted proposal cannot
+    # become the reference for a drop, a held-speed alert, an approach or a pin.
+    ceiling = self.accepted_ceiling if self.guarded else None
+    if ceiling is not None:
+      if self._applied_limit > ceiling:
+        self._applied_limit, self._applied_posted = ceiling, 0.
+      self._limit_before_approach = min(self._limit_before_approach, ceiling)
+
     if abs(limit - self._raw_limit_prev) > 0.1:
       # measured against what was actually being driven, so a pending or denied limit is never "the previous one"
       self._limit_before_change = self._applied_limit
@@ -414,6 +423,8 @@ class SpeedLimitAssist:
       # a raise the driver refused was never the road's limit, so the next drop is measured from the one that was kept
       raise_denied = self.speed_limit_denied and self._denied_limit > self._held_limit
       self._raw_before_change = self._held_limit if raise_denied else self._raw_limit_prev
+      if ceiling is not None:
+        self._raw_before_change = min(self._raw_before_change, ceiling)
       # a raise in the middle of an approach: the truck was still on its way down from the limit before that
       self._raise_from, self._raise_from_posted = self._applied_limit, self._applied_posted
       if self._approaching_prev:
@@ -496,6 +507,8 @@ class SpeedLimitAssist:
       v_pin = round(self.v_ego * speed_conv) / speed_conv
       if self.guarded and self._applied_limit > 0.:
         v_pin = min(v_pin, self._applied_limit)
+      if ceiling is not None:
+        v_pin = min(v_pin, ceiling)
       if v_pin >= LIMIT_MIN_SPEED:
         self._kept_speed, self._kept_overrides = v_pin, True
         self._denied_limit = 0.  # the pin replaces an earlier deny
@@ -751,8 +764,10 @@ class SpeedLimitAssist:
       if self.speed_kept and abs(self._kept_speed - self._kept_prev) > 0.1:
         events_sp.add(EventNameSP.speedLimitSpeedKept)
 
-    if self.guarded:
-      return  # the planner publishes the actual guarded target after this update
+    # Higher proposals get their own cue once stable. Retain direct-drop cues,
+    # without repeating the countdown or announcing an unaccepted reading.
+    if self.guarded and (self.accepted_ceiling is None or self._applied_limit > self.accepted_ceiling):
+      return
     if self.is_active and not self.speed_limit_pending and not self.speed_limit_denied and not self.pin_overrides:
       if self._state_prev not in ACTIVE_STATES:
         self.update_active_event(events_sp)

@@ -424,6 +424,7 @@ struct OnroadEventSP @0xda96579883444c35 {
     accTurnedOffByCar @40;  # Rivian: the stock ACM left ACC on its own while openpilot was engaged
     speedLimitSpeedKept @41;    # fork: stock-harness Rivian, a stalk-down tap off the limit kept the current speed
     speedLimitDropConfirm @42;  # fork: stock-harness Rivian, a big drop waits for a stalk-down tap
+    speedIncreaseReady @43;
   }
 }
 

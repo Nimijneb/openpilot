@@ -45,7 +45,7 @@ def _planner(brand='rivian', long=True, harness=False):
   if harness:
     planner.CP_SP.flags |= RivianFlagsSP.LONGITUDINAL_HARNESS_UPGRADE.value
   planner.mpc = SimpleNamespace(v_cruise_for_stop_gate=0.)
-  planner.events_sp = SimpleNamespace()
+  planner.events_sp = SimpleNamespace(add=lambda event: None)
 
   planner.scc = SimpleNamespace(
     update=lambda *a: None,
@@ -246,3 +246,91 @@ def test_force_decel_and_override_invalidate_confirmation():
   assert not planner.guard.ready
   assert _run(planner, 18., 24., True, forced=True)[0] == 0.
   assert _run(planner, 18., 24., True)[0] == 18.
+
+
+def _drive(monkeypatch, fallback, limit):
+  from opendbc.car.structs import car
+  from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit import speed_limit_assist as module
+  params = SimpleNamespace(get=lambda *a, **k: 3, get_bool=lambda key, **kw: key == module.PAUSE_PARAM and drive.paused)
+  monkeypatch.setattr(module, 'Params', lambda: params)
+  planner = _planner()
+  drive = SimpleNamespace(paused=False, toggle=0, events=[], planner=planner, fallback=fallback)
+  planner.events_sp.add = drive.events.append
+  planner.sla = module.SpeedLimitAssist(planner.CP, planner.CP_SP)
+  planner.sla.guarded = True
+  planner.sla.update_buttons(0)
+
+  class Messages(dict):
+    logMonoTime = {'modelV2': 0}
+
+  sm = Messages(carState=SimpleNamespace(vCruiseCluster=0., vEgo=0.),
+                controlsState=SimpleNamespace(curvature=0., forceDecel=False),
+                carControl=SimpleNamespace(enabled=True, longActive=True, cruiseControl=SimpleNamespace(override=False)))
+  mph = .44704
+
+  def step(posted, count=1, speed=None, button=None):
+    if button:
+      drive.toggle ^= 1 << int(getattr(car.CarState.ButtonEvent.Type, button))
+      planner.sla.update_buttons(drive.toggle)
+    r = planner.resolver
+    r.speed_limit = r.speed_limit_final_last = posted * mph
+    r.speed_limit_valid = r.speed_limit_last_valid = bool(posted)
+    sm['carState'].vEgo = (fallback if speed is None else speed) * mph
+    for _ in range(count):
+      sm.logMonoTime['modelV2'] += 50_000_000
+      v, _ = planner.update_targets(sm, sm['carState'].vEgo, 0., drive.fallback * mph)
+    return round(v / mph, 2)
+
+  drive.step = step
+  step(limit, 80)
+  drive.events.clear()
+  return drive
+
+
+def test_ignored_raise_does_not_inflate_next_drop(monkeypatch):
+  d = _drive(monkeypatch, 45, 45)
+  assert d.step(65, 200) == 45
+  assert d.events == [custom.OnroadEventSP.EventName.speedIncreaseReady]
+  assert d.step(35) == 45
+  assert not d.planner.sla.confirm
+  assert round(d.planner.sla.held_limit / .44704) == 45
+  assert d.step(35, 60) == 35
+
+
+def test_pause_releases_unanswered_drop(monkeypatch):
+  d = _drive(monkeypatch, 65, 45)
+  assert d.step(25, 240) == 45
+  assert d.planner.sla.confirm
+  d.paused = True
+  assert d.step(25, 40) == 45
+  assert not d.planner.sla.confirm and d.planner.guard.ready
+  assert d.step(25, button='decelCruise') == 65
+
+
+def test_backup_snap_is_a_proposal_and_resume_needs_confirmation(monkeypatch):
+  d = _drive(monkeypatch, 25, 0)
+  assert d.step(0, speed=50, button='decelCruise') == 25
+  assert d.step(0, 15) == 25 and d.planner.guard.ready
+  assert d.step(0, speed=60, button='decelCruise') == 50
+  d.fallback = 65
+  assert d.step(0, 15) == 50 and d.planner.guard.ready
+  assert d.step(0, button='decelCruise') == 65
+
+
+def test_pin_and_drop_cue_use_accepted_speed(monkeypatch):
+  d = _drive(monkeypatch, 50, 65)
+  assert d.step(65, speed=60, button='setCruise') == 50
+  assert round(d.planner.sla.kept_speed / .44704) == 50
+  d.step(65, button='decelCruise')
+  d.events.clear()
+  assert d.step(40, 25, speed=38) == 40
+  assert d.events == [custom.OnroadEventSP.EventName.speedLimitActive]
+
+
+def test_paused_snap_with_valid_sign(monkeypatch):
+  d = _drive(monkeypatch, 25, 25)
+  d.paused = True
+  d.step(25, 30)
+  assert d.step(25, speed=50, button='decelCruise') == 25
+  assert d.step(25, 15) == 25 and d.planner.guard.ready
+  assert d.step(25, button='decelCruise') == 50

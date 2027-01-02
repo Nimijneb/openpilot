@@ -129,6 +129,8 @@ class LongitudinalPlannerSP:
 
     # Speed Limit Assist
     has_speed_limit = self.resolver.speed_limit_valid or self.resolver.speed_limit_last_valid
+    if self._rivian_stock_harness_long():
+      self.sla.accepted_ceiling = self.guard.ceiling if long_enabled else None
     self.sla.update(long_enabled, long_override, v_ego, a_ego, v_cruise_cluster, self.resolver.speed_limit,
                     self.resolver.speed_limit_final_last, has_speed_limit, self.resolver.distance, self.events_sp)
     if self.max_cruise_speed is not None and self.sla.output_v_target < V_CRUISE_UNSET:
@@ -152,11 +154,11 @@ class LongitudinalPlannerSP:
 
     if self._rivian_stock_harness_long():
       use_limit = has_speed_limit and 0 < self.sla.output_v_target < V_CRUISE_UNSET
-      candidate = self.sla.output_v_target if use_limit else v_cruise
       source = "limit" if use_limit else ("paused" if self.sla._paused else "fallback")
       # Force decel is authoritative. Never latch a temporary zero as a new driver-selected speed.
       forced = sm['controlsState'].forceDecel
       if not long_enabled:
+        self.guard.snap = None
         self.guard.ceiling = None
         self.guard.clear()
       if forced:
@@ -165,9 +167,16 @@ class LongitudinalPlannerSP:
       else:
         protect = self.sla.assist_selected or self.guard.ceiling is not None
         now = sm.logMonoTime['modelV2'] * 1e-9
-        held = self.guard.update(now, long_enabled and protect, v_cruise, candidate, source,
-                                 self.sla.accept_request, blocked=long_override or self.sla.confirm or
-                                 self.sla.speed_limit_pending or self.sla.speed_kept or not sm['carControl'].longActive)
+        blocked = long_override or self.sla.confirm or self.sla.speed_limit_pending or self.sla.speed_kept or not sm['carControl'].longActive
+        can_snap = (long_enabled and self.sla.assist_selected and self.sla.accept_request and not blocked and
+                    (not has_speed_limit or self.sla._paused) and not use_limit)
+        maximum = min(V_CRUISE_MAX * CV.KPH_TO_MS, self.max_cruise_speed or float('inf'))
+        self.fallback_speed = self.guard.backup(v_cruise, CS.vEgo if can_snap else None, maximum, use_limit)
+        candidate = self.sla.output_v_target if use_limit else self.fallback_speed
+        was_ready = self.guard.ready
+        held = self.guard.update(now, long_enabled and protect, v_cruise, candidate, source, self.sla.accept_request, blocked)
+        if self.guard.ready and not was_ready:
+          self.events_sp.add(custom.OnroadEventSP.EventName.speedIncreaseReady)
         if use_limit:
           del targets[LongitudinalPlanSource.cruise]
           self.sla.output_v_target = held

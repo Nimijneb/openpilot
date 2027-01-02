@@ -5,12 +5,24 @@ from dataclasses import dataclass
 @dataclass
 class TargetGuard:
   ceiling: float | None = None
+  snap: tuple[float, float] | None = None  # car set speed and proposed backup, this engagement only
   proposal: float = 0.
   source: str = ""
   since: float = 0.
   expired: bool = False
   declined: int = 0
   ready: bool = False
+
+  def backup(self, car_speed: float, requested: float | None, maximum: float, use_limit: bool) -> float:
+    """A free tap proposes a temporary backup. A release answering a prompt must never change it."""
+    if use_limit:
+      self.snap = None
+      return car_speed
+    if self.snap is not None and abs(car_speed - self.snap[0]) > .1:
+      self.snap = None
+    if requested is not None and not self.proposal and self.ceiling is not None and car_speed <= self.ceiling < min(requested, maximum):
+      self.snap = (car_speed, min(requested, maximum))
+    return min(self.snap[1], maximum) if self.snap is not None else car_speed
 
   def clear(self):
     self.proposal = 0.

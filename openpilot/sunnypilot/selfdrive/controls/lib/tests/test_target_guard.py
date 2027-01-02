@@ -34,3 +34,11 @@ def test_blocked_or_disengaged():
   guard.update(3, False, 12, 24, 'limit', True)
   assert guard.ceiling is None
   assert guard.update(4, True, 15, 24, 'limit', True) == 15
+
+
+def test_backup_respects_cap_and_expires_on_return_to_sign():
+  guard = TargetGuard(ceiling=10.)
+  assert guard.backup(10., 25., 20., False) == 20.
+  assert guard.backup(10., None, 20., False) == 20.
+  assert guard.backup(10., None, 20., True) == 10.
+  assert guard.backup(10., None, 20., False) == 10.

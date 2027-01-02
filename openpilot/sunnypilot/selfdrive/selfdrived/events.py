@@ -288,6 +288,11 @@ EVENTS_SP: dict[int, dict[str, Alert | AlertCallbackType]] = {
       Priority.LOW, VisualAlert.none, AudibleAlert.none, 1.),
   },
 
+  EventNameSP.speedIncreaseReady: {
+    ET.WARNING: Alert("Higher speed available", "", AlertStatus.normal, AlertSize.small,
+                      Priority.LOW, VisualAlert.none, AudibleAlertSP.promptSpeedLimitRaise, .5),
+  },
+
   EventNameSP.speedLimitActive: {
     ET.WARNING: speed_limit_active_alert,
   },

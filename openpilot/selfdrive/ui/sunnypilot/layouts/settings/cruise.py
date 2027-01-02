@@ -307,7 +307,7 @@ class CruiseLayout(Widget):
 
     self.rivian_resume_toggle = toggle_item_sp(
       title=tr("Rivian: Enable Resume"),
-      description=tr('When enabled a full stalk down action held for at least 0.5s, provided activation of ACC is available on stock Rivian, will set the cruise speed to be equal to that from the last time cruise was deactivated. If cruise has never been activated it will set the cruise speed to the current vehicle speed. It is recommended to disable the stock Rivian feature: "Set to speed limit on divided highways", which uses the same activation mechanism.'),  # noqa: E501
+      description=tr('When enabled a full stalk down action held for at least 0.5s, provided activation of ACC is available on stock Rivian, will set the cruise speed to be equal to that from the last time cruise was deactivated. With stock-harness Speed Limit Assist, a higher restored backup speed needs a separate tap down when prompted. If cruise has never been activated it will set the cruise speed to the current vehicle speed. It is recommended to disable the stock Rivian feature: "Set to speed limit on divided highways", which uses the same activation mechanism.'),  # noqa: E501
       param="RivianResumeEnabled")
 
 

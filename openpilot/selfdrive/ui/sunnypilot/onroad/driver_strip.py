@@ -16,7 +16,7 @@ def draw_feedback(ui, font, rect, compact=False, inset=0.):
     x, y, size, pitch = rect.x + rect.width - width - 45, rect.y + 92, 18, 20
   else:
     width = min(510., rect.width * .31)
-    x, y, size, pitch = rect.x + rect.width - width - 78, rect.y + 24, 34, 42
+    x, y, size, pitch = rect.x + rect.width - width - max(78., inset), rect.y + 24, 34, 42
   if width < 120:
     return
   box = rl.Rectangle(x, y, width, len(lines) * pitch + 10)

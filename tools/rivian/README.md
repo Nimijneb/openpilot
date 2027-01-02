@@ -3,6 +3,8 @@
 With openpilot longitudinal and Speed Limit Assist selected, increases above the accepted cruise request need confirmation. This includes a higher backup speed when a limit disappears or Assist pauses. Temporary curve and lead constraints can still relax up to the accepted speed. MAX shows the configured cap. A dash means no configured cap.
 
 - Wait for the prompt before tapping down through the first detent. A higher request must stabilize for half a second. After eight seconds, the first tap reopens the request and a separate tap confirms it.
+- While paused or without a known limit, a shallow tap with no pending request or pin proposes the current vehicle speed as a higher backup. Tap again when prompted. This temporary backup ends on disengagement, a change in car set speed or a return to limit control.
+- Resume restores the saved car set speed. With stock-harness Assist, a higher backup still needs a separate confirmation tap. The planner cannot distinguish a completed Resume hold from another change to the car set speed.
 - A shallow tap can also accept a prompted large drop or clear a pin. Neither action approves an increase on the same tap. Ordinary drops retain their grace period.
 - Hold fully down to pin speed. The accepted ceiling and configured maximum still apply. The speed sign pauses or resumes Assist.
 - The mode line reports steering and speed separately. HOST and LOCAL reflect the observed model source. An exclamation mark indicates a link problem. NO DATA means the model stream is missing or stale.

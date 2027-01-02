@@ -280,7 +280,9 @@ class HudRendererSP(HudRenderer):
     self.circular_alerts_renderer.render(rect)
     self.rocket_fuel.render(rect, ui_state.sm)
     if ui_state.sm['selfdriveState'].alertSize.raw == 0:
-      draw_feedback(ui_state, self._font_bold, rect)
+      wheel = self.steering_mode_button
+      inset = rect.x + rect.width - wheel.place(rect).x + 12 if wheel.visible() else 0.
+      draw_feedback(ui_state, self._font_bold, rect, inset=inset)
 
     if self.steering_mode_button.visible():
       self.steering_mode_button.render(self.steering_mode_button.place(rect))
