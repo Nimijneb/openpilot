@@ -268,7 +268,8 @@ def _drive(monkeypatch, fallback, limit):
                 carControl=SimpleNamespace(enabled=True, longActive=True, cruiseControl=SimpleNamespace(override=False)))
   mph = .44704
 
-  def step(posted, count=1, speed=None, button=None):
+  def step(posted, count=1, speed=None, button=None, gas=False):
+    sm['carControl'].longActive, sm['carControl'].cruiseControl.override = not gas, gas
     if button:
       drive.toggle ^= 1 << int(getattr(car.CarState.ButtonEvent.Type, button))
       planner.sla.update_buttons(drive.toggle)
@@ -334,3 +335,65 @@ def test_paused_snap_with_valid_sign(monkeypatch):
   assert d.step(25, speed=50, button='decelCruise') == 25
   assert d.step(25, 15) == 25 and d.planner.guard.ready
   assert d.step(25, button='decelCruise') == 50
+
+
+def test_backup_requested_on_accelerator_is_proposed_after_release(monkeypatch):
+  d = _drive(monkeypatch, 25, 0)
+  d.step(0, 20, speed=50, gas=True)
+  d.step(0, speed=50, button='decelCruise', gas=True)
+  # the last tap wins, and none of them accepts anything while the pedal is down
+  d.step(0, 20, speed=55, gas=True)
+  assert d.step(0, speed=55, button='decelCruise', gas=True) == 25
+  assert d.step(0, 20, speed=55, gas=True) == 25
+  assert not d.planner.guard.proposal and not d.events
+  assert d.step(0, 15, speed=53) == 25
+  assert d.events == [custom.OnroadEventSP.EventName.speedIncreaseReady]
+  assert d.step(0, speed=52, button='decelCruise') == 55
+
+
+def test_accelerator_tap_keeps_a_pending_higher_fallback(monkeypatch):
+  d = _drive(monkeypatch, 65, 45)
+  d.step(0, 20)
+  assert round(d.planner.guard.proposal / .44704) == 65
+  d.step(0, 5, speed=55, gas=True)
+  d.step(0, speed=55, button='decelCruise', gas=True)
+  d.step(0, 15, speed=55)
+  assert d.step(0, button='decelCruise') == 65
+
+
+def _accept_backup(d, speed):
+  d.step(0, speed=speed, button='decelCruise')
+  d.step(0, 15, speed=speed)
+  assert d.step(0, speed=speed, button='decelCruise') == speed
+
+
+def test_accepted_backup_outlasts_a_limit(monkeypatch):
+  d = _drive(monkeypatch, 25, 0)
+  _accept_backup(d, 48)
+  d.step(50, 15)
+  assert d.step(50, button='decelCruise') == 50
+  assert d.step(50, 20) == 50
+  assert d.step(0, 20) == 48
+  # below the backup, losing the limit asks before going back up to it
+  assert d.step(35, 80) == 35
+  assert d.step(0, 15) == 35 and d.planner.guard.ready
+  assert d.step(0, button='decelCruise') == 48
+
+
+def test_unanswered_backup_ends_with_a_limit_and_keeps_the_accepted_one(monkeypatch):
+  d = _drive(monkeypatch, 25, 0)
+  _accept_backup(d, 40)
+  d.step(0, 5, speed=60, button='decelCruise')
+  d.step(40, 20)
+  assert d.step(0, 20) == 40
+  assert not d.planner.guard.proposal
+
+
+def test_backup_ends_with_the_engagement_or_a_new_car_set_speed(monkeypatch):
+  d = _drive(monkeypatch, 25, 0)
+  _accept_backup(d, 48)
+  d.fallback = 30
+  assert d.step(0) == 30
+  _accept_backup(d, 48)
+  d.planner.guard.clear_backup()
+  assert d.step(0) == 30
