@@ -158,7 +158,7 @@ class LongitudinalPlannerSP:
       # Force decel is authoritative. Never latch a temporary zero as a new driver-selected speed.
       forced = sm['controlsState'].forceDecel
       if not long_enabled:
-        self.guard.snap = None
+        self.guard.clear_backup()
         self.guard.ceiling = None
         self.guard.clear()
       if forced:
@@ -167,8 +167,10 @@ class LongitudinalPlannerSP:
       else:
         protect = self.sla.assist_selected or self.guard.ceiling is not None
         now = sm.logMonoTime['modelV2'] * 1e-9
-        blocked = long_override or self.sla.confirm or self.sla.speed_limit_pending or self.sla.speed_kept or not sm['carControl'].longActive
-        can_snap = (long_enabled and self.sla.assist_selected and self.sla.accept_request and not blocked and
+        assist_busy = self.sla.confirm or self.sla.speed_limit_pending or self.sla.speed_kept
+        blocked = long_override or assist_busy or not sm['carControl'].longActive
+        # A tap with a foot on the accelerator may request a backup. It is proposed, and can be accepted, only after release.
+        can_snap = (long_enabled and self.sla.assist_selected and self.sla.accept_request and not assist_busy and
                     (not has_speed_limit or self.sla._paused) and not use_limit)
         maximum = min(V_CRUISE_MAX * CV.KPH_TO_MS, self.max_cruise_speed or float('inf'))
         self.fallback_speed = self.guard.backup(v_cruise, CS.vEgo if can_snap else None, maximum, use_limit)

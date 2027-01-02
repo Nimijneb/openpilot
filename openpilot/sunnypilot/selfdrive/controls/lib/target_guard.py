@@ -5,7 +5,10 @@ from dataclasses import dataclass
 @dataclass
 class TargetGuard:
   ceiling: float | None = None
-  snap: tuple[float, float] | None = None  # car set speed and proposed backup, this engagement only
+  # Backup speeds from a free tap, this engagement only
+  backup_request: float | None = None  # proposed, not accepted yet
+  backup_accepted: float | None = None
+  backup_car_speed: float = 0.  # car set speed they were made against
   proposal: float = 0.
   source: str = ""
   since: float = 0.
@@ -14,15 +17,22 @@ class TargetGuard:
   ready: bool = False
 
   def backup(self, car_speed: float, requested: float | None, maximum: float, use_limit: bool) -> float:
-    """A free tap proposes a temporary backup. A release answering a prompt must never change it."""
+    """A free tap proposes a temporary backup. A release answering a prompt must never change it.
+    Once accepted it outlasts a limit that comes and goes. An unanswered request ends when a limit takes over."""
+    if abs(car_speed - self.backup_car_speed) > .1:
+      self.clear_backup()
+    if self.backup_request is not None and self.ceiling is not None and self.ceiling >= self.backup_request - .05:
+      self.backup_accepted, self.backup_request = self.backup_request, None
+    base = self.backup_accepted if self.backup_accepted is not None else car_speed
     if use_limit:
-      self.snap = None
-      return car_speed
-    if self.snap is not None and abs(car_speed - self.snap[0]) > .1:
-      self.snap = None
-    if requested is not None and not self.proposal and self.ceiling is not None and car_speed <= self.ceiling < min(requested, maximum):
-      self.snap = (car_speed, min(requested, maximum))
-    return min(self.snap[1], maximum) if self.snap is not None else car_speed
+      self.backup_request = None
+    elif requested is not None and not self.proposal and self.ceiling is not None and base <= self.ceiling < min(requested, maximum):
+      self.backup_request = min(requested, maximum)
+    self.backup_car_speed = car_speed
+    return min(self.backup_request if self.backup_request is not None else base, maximum)
+
+  def clear_backup(self):
+    self.backup_request = self.backup_accepted = None
 
   def clear(self):
     self.proposal = 0.
