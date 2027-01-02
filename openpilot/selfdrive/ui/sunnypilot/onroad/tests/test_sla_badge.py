@@ -45,6 +45,7 @@ def render(monkeypatch):
     monkeypatch.setattr(ui_state, "speed_limit_mode", mode)
     monkeypatch.setattr(ui_state, "is_metric", metric)
     r = sl.SpeedLimitRenderer.__new__(sl.SpeedLimitRenderer)
+    r.sla_paused = False
     r.font_bold = r.font_demi = r.font_norm = None
     r._pre_active_fade = SimpleNamespace(alpha=1.0)
     r._draw_pre_active_arrow = lambda rect: None  # needs textures; not under test
