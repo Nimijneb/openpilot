@@ -142,7 +142,7 @@ class SpeedLimitAssist:
 
     self._plus_hold = 0.
     self._minus_hold = 0.
-    self._release_toggle_prev = 0
+    self._release_toggle_prev: int | None = 0
 
     # Deny state (see DENY_WINDOW)
     self._deny_request = False
@@ -273,7 +273,15 @@ class SpeedLimitAssist:
       self._paused = self.params.get_bool(PAUSE_PARAM)
     self.enabled = self._mode_assist and not self._paused
 
+  def invalidate_buttons(self):
+    # A stale stream, or its first snapshot on recovery, cannot authorize a proposed speed.
+    self._release_toggle_prev = None
+    self._deny_request = self._pin_request = self._undeny_request = False
+
   def update_buttons(self, release_toggle: int) -> None:
+    if self._release_toggle_prev is None:
+      self._release_toggle_prev = release_toggle
+      return
     released = self._release_toggle_prev ^ release_toggle
     self._release_toggle_prev = release_toggle
     if not released:

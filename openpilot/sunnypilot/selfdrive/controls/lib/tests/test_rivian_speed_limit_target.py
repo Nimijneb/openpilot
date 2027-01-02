@@ -65,15 +65,16 @@ def _planner(brand='rivian', long=True, harness=False):
   return planner
 
 
-def _run(planner, v_cruise, sla_target, has_limit):
+def _run(planner, v_cruise, sla_target, has_limit, forced=False, override=False):
   planner.sla.output_v_target = sla_target
   planner.resolver.speed_limit_valid = has_limit
   planner.resolver.speed_limit_last_valid = has_limit
   car_state = SimpleNamespace(vCruiseCluster=0.)
-  car_control = SimpleNamespace(enabled=True, longActive=True, cruiseControl=SimpleNamespace(override=False))
-  controls_state = SimpleNamespace(curvature=0., forceDecel=False)  # the speed limit resolver's turn check reads it
+  car_control = SimpleNamespace(enabled=True, longActive=True, cruiseControl=SimpleNamespace(override=override))
+  controls_state = SimpleNamespace(curvature=0., forceDecel=forced)  # the speed limit resolver's turn check reads it
 
   class Messages:
+    logMonoTime = {'modelV2': 1_000_000_000}
     def __getitem__(self, key):
       return {'carState': car_state, 'controlsState': controls_state}.get(key, car_control)
 
@@ -228,3 +229,20 @@ def test_guarded_stalk_drop_and_pin(monkeypatch):
   tap(buttons.decelCruise)
   step(27.)
   assert not sla.speed_kept and not sla.accept_request
+  sla.invalidate_buttons()
+  tap(buttons.decelCruise)
+  step(27.)
+  assert not sla.accept_request
+
+
+def test_force_decel_and_override_invalidate_confirmation():
+  planner = _planner()
+  _run(planner, 18., 24., True)
+  planner.guard.since -= 1
+  _run(planner, 18., 24., True)
+  assert planner.guard.ready
+  planner.sla.accept_request = True
+  assert _run(planner, 18., 24., True, override=True)[0] == 18.
+  assert not planner.guard.ready
+  assert _run(planner, 18., 24., True, forced=True)[0] == 0.
+  assert _run(planner, 18., 24., True)[0] == 18.

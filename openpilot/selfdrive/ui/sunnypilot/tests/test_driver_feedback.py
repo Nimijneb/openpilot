@@ -20,7 +20,11 @@ def test_status_on_real_messages():
   ui = NS(sm=sm, CP=NS(openpilotLongitudinalControl=True), received_since_started=lambda k: True, link_selected=True,
           chestnut_present=False, show_jetlink_badge=True, is_metric=True, jetlink=None)
   cc = sm['carControl']
+  sm.logMonoTime['carControl'] += 10_000_000
   assert feedback(ui).mode == 'MANUAL'
+  sm.logMonoTime['carControl'] += 500_000_000
+  assert feedback(ui).mode == 'CONTROL UNAVAILABLE'
+  sm.logMonoTime['carControl'] = sm.logMonoTime['carState']
   cc.latActive = True
   assert feedback(ui).mode == 'STEER ONLY'
   cc.enabled = cc.longActive = True

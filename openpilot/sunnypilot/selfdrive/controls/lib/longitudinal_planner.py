@@ -5,8 +5,6 @@ This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
 
-import time
-
 from openpilot.cereal import messaging, custom
 from openpilot.sunnypilot.selfdrive.controls.lib.target_guard import TargetGuard
 from opendbc.car import structs
@@ -57,6 +55,8 @@ class LongitudinalPlannerSP:
                                        release_on_turn=rivian, school_zone_hours=rivian)
     self.sla = SpeedLimitAssist(CP, CP_SP)
     self.sla.guarded = self._rivian_stock_harness_long()
+    if self.sla.guarded:
+      self.sla.invalidate_buttons()
     self.guard = TargetGuard()
     self.fallback_speed = 0.
     self.generation = int(model_bundle.generation) if (model_bundle := get_active_bundle()) else None
@@ -164,7 +164,8 @@ class LongitudinalPlannerSP:
         targets[LongitudinalPlanSource.cruise] = (0., a_ego)
       else:
         protect = self.sla.assist_selected or self.guard.ceiling is not None
-        held = self.guard.update(time.monotonic(), long_enabled and protect, v_cruise, candidate, source,
+        now = sm.logMonoTime['modelV2'] * 1e-9
+        held = self.guard.update(now, long_enabled and protect, v_cruise, candidate, source,
                                  self.sla.accept_request, blocked=long_override or self.sla.confirm or
                                  self.sla.speed_limit_pending or self.sla.speed_kept or not sm['carControl'].longActive)
         if use_limit:

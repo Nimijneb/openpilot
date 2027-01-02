@@ -21,6 +21,9 @@ uv pip install -q pytest==9.2.0 pytest-xdist==3.9.0 execnet==2.1.2 iniconfig==2.
 
 echo "::group::unit tests"
 python -m pytest -n "$(nproc)" -q -p no:cacheprovider \
+  tools/rivian/test_stop_review.py \
+  openpilot/selfdrive/ui/sunnypilot/tests/test_driver_feedback.py \
+  openpilot/selfdrive/ui/sunnypilot/tests/test_post_drive_history.py \
   openpilot/selfdrive/controls/tests \
   openpilot/sunnypilot/selfdrive/controls \
   openpilot/selfdrive/selfdrived/tests \

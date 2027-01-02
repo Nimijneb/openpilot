@@ -3,7 +3,7 @@ from dataclasses import dataclass
 
 
 def fresh(sm, key):
-  return sm.alive[key] and sm.valid[key] and 0 <= sm.logMonoTime['carState'] - sm.logMonoTime[key] < 500_000_000
+  return sm.alive[key] and sm.valid[key] and abs(sm.logMonoTime['carState'] - sm.logMonoTime[key]) < 500_000_000
 
 
 def model_source(sm, link_enabled):
