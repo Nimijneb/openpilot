@@ -34,7 +34,12 @@ def main():
 
   while True:
     sm.update()
-    longitudinal_planner.sla.update_buttons(sm['selfdriveStateSP'].buttonsReleaseToggle)
+    sla = longitudinal_planner.sla
+    if sla.guarded and (not sm.valid['selfdriveStateSP'] or
+                        abs(sm.logMonoTime['modelV2'] - sm.logMonoTime['selfdriveStateSP']) > 250_000_000):
+      sla.invalidate_buttons()
+    else:
+      sla.update_buttons(sm['selfdriveStateSP'].buttonsReleaseToggle)
     if sm.updated['modelV2']:
       longitudinal_planner.update(sm)
       longitudinal_planner.publish(sm, pm)

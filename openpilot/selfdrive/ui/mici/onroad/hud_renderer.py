@@ -180,7 +180,11 @@ class HudRenderer(Widget):
         return cluster_speed
       if CP_SP.flags & 1:  # RivianFlagsSP.LONGITUDINAL_HARNESS_UPGRADE: the stalk set speed is real there
         return cluster_speed
-      assist = ui_state.sm['longitudinalPlanSP'].speedLimit.assist
+      plan = ui_state.sm['longitudinalPlanSP']
+      assist = plan.speedLimit.assist
+      if getattr(assist, 'guarded', False) and 0 < plan.vTarget < 250 / 3.6:
+        conv = CV.MS_TO_KPH if ui_state.is_metric else CV.MS_TO_MPH
+        return math.floor(plan.vTarget * conv + .01) / conv * 3.6
       if assist.enabled and 0 < assist.vTarget < 250 / 3.6:
         # rounded down to a whole mph or km/h, like the speed limit alerts: a 38.5 mph target reads 38 in both
         conv = CV.MS_TO_KPH if ui_state.is_metric else CV.MS_TO_MPH
@@ -316,7 +320,11 @@ class HudRenderer(Widget):
     set_speed_text = CRUISE_DISABLED_CHAR if not self.is_cruise_set else str(round(set_speed))
     _draw_text(self._font_display, set_speed_text, rl.Vector2(x + 13 + 4, y + 3 - 8 - 3 + 4), FONT_SIZES.set_speed, alpha, rect,
                self.set_speed_tint)
-    _draw_text(self._font_semi_bold, tr("MAX"), rl.Vector2(x + 25, y + FONT_SIZES.set_speed - 7 + 4), FONT_SIZES.max_speed, alpha, rect)
+    _draw_text(self._font_semi_bold, self._speed_label(), rl.Vector2(x + 25, y + FONT_SIZES.set_speed - 7 + 4), FONT_SIZES.max_speed, alpha, rect)
+
+  @staticmethod
+  def _speed_label():
+    return tr("SET") if ui_state.CP is not None and ui_state.CP.brand == "rivian" and ui_state.CP.openpilotLongitudinalControl else tr("MAX")
 
   def _draw_set_speed_chip(self, rect: rl.Rectangle) -> None:
     """EVPilot: with AlwaysShowSetSpeed, a compact set speed stays on screen once the big MAX has faded.
@@ -331,7 +339,7 @@ class HudRenderer(Widget):
 
     set_speed = self.set_speed * (1 if ui_state.is_metric else KM_TO_MILE)
     number = str(round(set_speed))
-    label = tr("MAX")
+    label = self._speed_label()
     number_size = measure_text_cached(self._font_display, number, CHIP_NUMBER_SIZE)
     label_size = measure_text_cached(self._font_semi_bold, label, CHIP_LABEL_SIZE)
     width = max(number_size.x, label_size.x) + 2 * CHIP_PAD_X

@@ -56,6 +56,8 @@ def manager_init() -> None:
 
   # set unset params to their default value
   for k in params.all_keys():
+    if k in (b"MadsSteeringMode", "MadsSteeringMode"):
+      continue  # first real fingerprint sets this brand-specific default in set_car_specific_params
     default_value = params.get_default_value(k)
     if default_value is not None and params.get(k) is None:
       params.put(k, default_value, block=True)

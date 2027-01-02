@@ -14,6 +14,8 @@ from openpilot.sunnypilot.selfdrive.controls.lib.longitudinal_planner import Lon
 
 
 class _SM(dict):
+  logMonoTime = {"modelV2": 1_000_000_000}
+
   def all_checks(self, **kwargs):
     return True
 

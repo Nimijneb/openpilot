@@ -30,7 +30,9 @@ SPEED_LIMIT_MODE_DESCRIPTIONS = [
   tr("Assist: Adjusts the vehicle's cruise speed to the road's speed limit plus your offset, and slows down ahead of a " +
      "lower limit on the map so you reach it where it begins. Map limits come from OpenStreetMap, which is crowd-sourced " +
      "and often missing or out of date, and rarely includes construction or school zones. It is a driver aid: " +
-     "you stay responsible for your speed."),
+     "you stay responsible for your speed. On a stock-harness Rivian with software speed control, " +
+     "tap the stalk down one step to accept a displayed proposal. A full hold pins a ceiling. " +
+     "Pausing Assist or losing a sign can leave a higher fallback waiting for confirmation."),
 ]
 
 SPEED_LIMIT_OFFSET_DESCRIPTIONS = [

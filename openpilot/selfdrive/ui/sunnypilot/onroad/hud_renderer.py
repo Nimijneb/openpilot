@@ -8,6 +8,8 @@ import math
 
 import raylib_nb as rl
 
+from openpilot.selfdrive.ui.sunnypilot.onroad.driver_strip import draw_feedback
+
 from openpilot.common.constants import CV
 from openpilot.selfdrive.ui.mici.onroad.torque_bar import TorqueBar
 from openpilot.selfdrive.ui.sunnypilot.onroad.developer_ui import DeveloperUiRenderer, DeveloperUiState, get_bottom_dev_ui_offset
@@ -126,6 +128,8 @@ class HudRendererSP(HudRenderer):
     max_str_y = 15 if self.show_icbm_status else 27
 
     max_text = str(round(self.speed_cluster)) if self.show_icbm_status else tr("MAX")
+    if self._assist_replaces_set_speed() and not self.show_icbm_status:
+      max_text = tr("SET")
     max_text_width = measure_text_cached(self._font_semi_bold, max_text, max_str_size).x
     rl.draw_text_ex(
       self._font_semi_bold,
@@ -235,7 +239,9 @@ class HudRendererSP(HudRenderer):
 
     # Status text below logo
     text_size = measure_text_cached(self._font_medium, text, 36)
-    text_x = x
+    if ui_state.CP is not None and ui_state.CP.brand == 'rivian':
+      return  # the adjacent strip already names the active model
+    text_x = rect.x + rect.width - text_size.x - padding
     text_y = y + j_logo_size + 4
     rl.draw_rectangle_rounded(
       rl.Rectangle(text_x - 4, text_y - 4, text_size.x + 8, text_y + text_size.y - text_y + 8),
@@ -273,6 +279,10 @@ class HudRendererSP(HudRenderer):
     self.turn_signal_controller.render(rect)
     self.circular_alerts_renderer.render(rect)
     self.rocket_fuel.render(rect, ui_state.sm)
+    if ui_state.sm['selfdriveState'].alertSize.raw == 0:
+      wheel = self.steering_mode_button
+      inset = rect.x + rect.width - wheel.place(rect).x + 12 if wheel.visible() else 0.
+      draw_feedback(ui_state, self._font_bold, rect, inset=inset)
 
     if self.steering_mode_button.visible():
       self.steering_mode_button.render(self.steering_mode_button.place(rect))

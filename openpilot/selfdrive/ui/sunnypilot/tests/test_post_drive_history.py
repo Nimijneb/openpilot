@@ -114,3 +114,14 @@ def test_broken_file_starts_over(history, clock, tmp_path, content):
 def test_zones(lat, lon, zone):
   assert zone_at(lat, lon) == zone
   assert hist.load_zone(zone) is not None
+
+
+def test_rivian_diagnostics_are_replaced_with_the_same_drive(history, clock):
+  trip = drive(4)
+  trip.diagnostics = {"pins": 1, "transitions": [(2.1, "HOST")]}
+  history.save("trip", trip, None)
+  trip.diagnostics["pins"] = 2
+  history.save("trip", trip, None)
+  entries, _ = history._load()
+  assert len(entries) == 1
+  assert entries[0]["diagnostics"] == {"pins": 2, "transitions": [[2.1, "HOST"]]}

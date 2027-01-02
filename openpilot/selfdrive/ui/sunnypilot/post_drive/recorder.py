@@ -1,6 +1,6 @@
 """Records the drive in progress for the screen shown after it: speed, who was driving, and where.
 
-Kept in memory only, and the next drive replaces it. Nothing is sent anywhere. Only its totals are saved, see history.py.
+Kept in memory only, and the next drive replaces it. Nothing is sent anywhere. Totals and bounded model transitions are saved, see history.py.
 """
 import json
 import math
@@ -14,6 +14,7 @@ import numpy as np
 from opendbc.car.structs import car
 
 from openpilot.cereal import custom
+from openpilot.selfdrive.ui.sunnypilot.post_drive.diagnostics import Diagnostics
 from openpilot.common.constants import CV
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.navigation.helpers import latest_gps_source
@@ -66,6 +67,8 @@ class Drive:
   route_start: int = 0
   mi_per_kwh: float | None = None
   takeovers: np.ndarray = field(default_factory=lambda: np.empty(0, int))  # samples
+
+  diagnostics: dict = field(default_factory=dict)
 
   def __post_init__(self):
     self.ds = np.diff(self.s, prepend=self.s[0])
@@ -159,6 +162,8 @@ class DriveRecorder:
     self._reset()
 
   def _reset(self) -> None:
+    self.diagnostics = Diagnostics()
+    self._rivian = False
     self._efficiency_before = written_at()
     self._car_time: int | None = None
     self._v_ego = 0.0
@@ -175,7 +180,7 @@ class DriveRecorder:
     self._ended_at = 0.0  # m, where the drive last ended
     self.parked = False
 
-  def update(self, started: bool, sm) -> None:
+  def update(self, started: bool, sm, rivian=False, linked=False) -> None:
     """Every UI frame, also while the screen is off"""
     if started:
       if not self._recording:
@@ -184,6 +189,11 @@ class DriveRecorder:
         self._reset()
       if sm.updated["carState"]:
         self._on_car(sm)
+        if rivian and not self.parked:
+          self._rivian = True
+          self.diagnostics.update(sm, self._t, linked)
+        elif self.parked:
+          self.diagnostics.parked()
         if self._park_time >= PARK_TIME:
           self._end("park")
     elif self._recording:
@@ -270,6 +280,8 @@ class DriveRecorder:
     fixes = np.array(self._fixes).reshape(-1, 3)
     route = build_route(s, *fixes.T)
     drive = Drive(t, s, mode, *(route or (None, 0)), mi_per_kwh=read_efficiency(self._efficiency_before, self._s))
+    if self._rivian:
+      drive.diagnostics = self.diagnostics.report()
     # how it went, never where
     cloudlog.event("post_drive.finished", how=how, km=round(drive.distance / 1000, 2), minutes=round(drive.duration / 60, 1), route=route is not None,
                    fixes=len(fixes), takeovers=len(drive.takeovers), efficiency=drive.mi_per_kwh is not None)
