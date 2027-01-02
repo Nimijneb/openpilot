@@ -5,7 +5,10 @@ This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
 
+import time
+
 from openpilot.cereal import messaging, custom
+from openpilot.sunnypilot.selfdrive.controls.lib.target_guard import TargetGuard
 from opendbc.car import structs
 from openpilot.common.constants import CV
 from openpilot.common.gps import get_gps_location_service
@@ -53,6 +56,9 @@ class LongitudinalPlannerSP:
                                        limit_release_distance=RIVIAN_LIMIT_RELEASE_DISTANCE if rivian else 0.,
                                        release_on_turn=rivian, school_zone_hours=rivian)
     self.sla = SpeedLimitAssist(CP, CP_SP)
+    self.sla.guarded = self._rivian_stock_harness_long()
+    self.guard = TargetGuard()
+    self.fallback_speed = 0.
     self.generation = int(model_bundle.generation) if (model_bundle := get_active_bundle()) else None
     self.source = LongitudinalPlanSource.cruise
     self.e2e_alerts_helper = E2EAlertsHelper()
@@ -111,6 +117,10 @@ class LongitudinalPlannerSP:
     long_enabled = sm['carControl'].enabled
     long_override = sm['carControl'].cruiseControl.override
 
+    if self._rivian_stock_harness_long() and self.max_cruise_speed is not None:
+      v_cruise = min(v_cruise, self.max_cruise_speed)
+    self.fallback_speed = v_cruise
+
     # Smart Cruise Control
     self.scc.update(sm, long_enabled, long_override, v_ego, a_ego, v_cruise)
 
@@ -140,15 +150,30 @@ class LongitudinalPlannerSP:
       LongitudinalPlanSource.curveSpeed: (curve_v, curve_a),
     }
 
-    # Fork: on a stock-harness Rivian the stalk only engages cruise -- the posted limit from map/vision is
-    # the speed target, so drop the stalk set speed from the contest while a valid limit exists. This is the
-    # same effect the old fixed 85 mph pin had, but SLA now supplies the ceiling instead of a fixed number.
-    # Curve/lead/scc caps stay in the contest, and with no limit data the stalk target remains the fallback.
-    # Trucks with the longitudinal harness keep their wheel-button set speed behavior unchanged.
     if self._rivian_stock_harness_long():
-      has_limit = self.resolver.speed_limit_valid or self.resolver.speed_limit_last_valid
-      if has_limit and self.sla.output_v_target < V_CRUISE_UNSET:
-        del targets[LongitudinalPlanSource.cruise]
+      use_limit = has_speed_limit and 0 < self.sla.output_v_target < V_CRUISE_UNSET
+      candidate = self.sla.output_v_target if use_limit else v_cruise
+      source = "limit" if use_limit else ("paused" if self.sla._paused else "fallback")
+      # Force decel is authoritative. Never latch a temporary zero as a new driver-selected speed.
+      forced = sm['controlsState'].forceDecel
+      if not long_enabled:
+        self.guard.ceiling = None
+        self.guard.clear()
+      if forced:
+        self.guard.clear()
+        targets[LongitudinalPlanSource.cruise] = (0., a_ego)
+      else:
+        protect = self.sla.assist_selected or self.guard.ceiling is not None
+        held = self.guard.update(time.monotonic(), long_enabled and protect, v_cruise, candidate, source,
+                                 self.sla.accept_request, blocked=long_override or self.sla.confirm or
+                                 self.sla.speed_limit_pending or self.sla.speed_kept or not sm['carControl'].longActive)
+        if use_limit:
+          del targets[LongitudinalPlanSource.cruise]
+          self.sla.output_v_target = held
+          targets[LongitudinalPlanSource.speedLimitAssist] = (held, self.sla.output_a_target)
+        else:
+          del targets[LongitudinalPlanSource.speedLimitAssist]
+          targets[LongitudinalPlanSource.cruise] = (held, a_ego)
 
     self.source = min(targets, key=lambda k: targets[k][0])
     self.output_v_target, self.output_a_target = targets[self.source]
@@ -301,6 +326,16 @@ class LongitudinalPlannerSP:
     assist.heldPostedLimit = float(self.sla.held_posted_limit)
     assist.newPostedLimit = float(self.sla.new_posted_limit)
     assist.confirm = self.sla.confirm
+    if self.sla.guarded:
+      assist.guarded = True
+      assist.fallbackSpeed = float(self.fallback_speed)
+      assist.maximumSpeed = float(self.max_cruise_speed or 0.)
+      assist.pinnedSpeed = float(self.sla.kept_speed)
+      assist.requestedSpeed = float(self.guard.proposal)
+      assist.requestReady = self.guard.ready
+      assist.requestExpired = self.guard.expired
+      assist.declinedCount = self.guard.declined
+      assist.pausedByDriver = self.sla._paused
 
     # E2E Alerts
     e2eAlerts = longitudinalPlanSP.e2eAlerts

@@ -38,6 +38,9 @@ TSR_TURN_MIN_SPEED = 2. * CV.MPH_TO_MS
 
 
 class CarStateExt:
+  _assist_stalk = False
+  _tap_frames = 0
+
   def __init__(self, CP: structs.CarParams, CP_SP: structs.CarParamsSP):
     self.CP = CP
     self.CP_SP = CP_SP
@@ -94,6 +97,9 @@ class CarStateExt:
     self._refresh_speed_prefs()
 
   def _refresh_speed_prefs(self) -> None:
+    # Mode 3 is Assist. The same press cannot accept a prompt and silently raise the fallback.
+    self._assist_stalk = (not (self.CP_SP.flags & RivianFlagsSP.LONGITUDINAL_HARNESS_UPGRADE) and
+                          self._params.get("SpeedLimitMode", return_default=True) == 3)
     self._true_v_ego_ui = self._shows_true_speed_setting and self._params.get_bool("TrueVEgoUI")
     self._live_speed_correction = self._params.get_bool("SPLiveSpeedCorrectionEnabled")
     raw_spd = self._params.get("SPCruiseSpeedOffset", return_default=True)
@@ -175,18 +181,19 @@ class CarStateExt:
     if not ret.cruiseState.enabled:
       self.set_speed = self._display_reference_speed(ret)
 
-    if stalk_down and not self._prev_stalk_down and not self._resume_eligible:
+    if stalk_down and not self._prev_stalk_down and not self._resume_eligible and not self._assist_stalk:
       # Mimic Rivian ACC: tapping stalk down snaps set speed to current speed (never decreases)
       self.set_speed = max(self.set_speed, self._display_reference_speed(ret))
 
     # A DOWN_1 tap while ACC is already on is reported as a decelCruise press + release on the tap's release,
-    # so Speed Limit Assist can deny a just-posted limit. A press that reaches DOWN_2 (resume) is not a tap.
+    # so Assist can process one response. A press that reaches DOWN_2 (resume or pin) is not a tap.
     button_events = []
     if stalk_down and not self._prev_stalk_down:
       self._deny_tap = ret.cruiseState.enabled and self._frames_since_acc_on >= DENY_TAP_MIN_ACC_FRAMES
-    if stalk_down2 or not ret.cruiseState.enabled:
+    self._tap_frames = self._tap_frames + 1 if stalk_down else 0
+    if stalk_down2 or not ret.cruiseState.enabled or (self._assist_stalk and self._tap_frames >= PIN_HOLD_FRAMES):
       self._deny_tap = False
-    if not stalk_down and self._prev_stalk_down and self._deny_tap:
+    if not stalk_down and self._prev_stalk_down and self._deny_tap and vdm_request == 0:
       button_events.append(structs.CarState.ButtonEvent(pressed=True, type=ButtonType.decelCruise))
       button_events.append(structs.CarState.ButtonEvent(pressed=False, type=ButtonType.decelCruise))
       self._deny_tap = False

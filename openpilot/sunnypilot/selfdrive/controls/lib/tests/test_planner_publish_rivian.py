@@ -159,5 +159,11 @@ def test_planner_runs_and_publishes(prefix, setup, personality):
   assert np.isfinite(plan.longitudinalPlan.aTarget)
   assert all(np.isfinite(plan.longitudinalPlan.speeds))
   # the drive has to reach the paths it is here for, or it would pass without testing them
-  want = {'boost', 'pending'} | ({'denied', 'kept'} if CP.openpilotLongitudinalControl else set())
+  want = {'boost', 'pending'}
+  if CP.openpilotLongitudinalControl:
+    want.add('kept')
+    if planner.sla.guarded:
+      assert 'denied' not in seen  # the shallow tap no longer rejects a normal drop
+    else:
+      want.add('denied')
   assert want <= seen, f"never reached: {sorted(want - seen)}"

@@ -41,6 +41,8 @@ def read_steering_mode_param(CP: structs.CarParams, CP_SP: structs.CarParamsSP, 
   if get_mads_limited_brands(CP, CP_SP, params):
     return MadsSteeringModeOnBrake.DISENGAGE
 
+  if CP.brand == "rivian" and params.get("MadsSteeringMode") is None:
+    return MadsSteeringModeOnBrake.DISENGAGE
   return params.get("MadsSteeringMode", return_default=True)
 
 
@@ -77,6 +79,8 @@ def set_car_specific_params(CP: structs.CarParams, CP_SP: structs.CarParamsSP, p
 
   # Rivian engages lateral with cruise in both MADS variants, so UEM is always on.
   if CP.brand == "rivian":
+    if params.get("MadsSteeringMode") is None:
+      params.put("MadsSteeringMode", MadsSteeringModeOnBrake.DISENGAGE, block=True)
     params.put_bool("MadsUnifiedEngagementMode", True, block=True)
 
   # no ACC MAIN button for these brands

@@ -50,6 +50,21 @@ class TestStalkDenyTap:
     for _ in range(DENY_TAP_MIN_ACC_FRAMES + 1):
       assert self._step(IDLE) == []
 
+  def test_assist_tap_does_not_change_fallback(self):
+    self._engaged()
+    self.cs._assist_stalk = True
+    self.cs.set_speed = 20.
+    self._step(DOWN_1)
+    assert self._step(IDLE)
+    assert self.cs.set_speed == 20.
+
+  def test_shallow_hold_is_not_consent(self):
+    self._engaged()
+    self.cs._assist_stalk = True
+    for _ in range(PIN_HOLD_FRAMES):
+      self._step(DOWN_1)
+    assert not self._step(IDLE)
+
   def test_tap_while_engaged_emits_decel_on_release(self):
     self._engaged()
     assert self._step(DOWN_1) == []

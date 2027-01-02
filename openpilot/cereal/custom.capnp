@@ -319,6 +319,15 @@ struct LongitudinalPlanSP @0xf35cc4560bbf6ec2 {
       postedLimit @9 :Float32;      # the posted limit being driven, 0 if unknown (a pinned speed)
       heldPostedLimit @10 :Float32; # heldLimit as posted, 0 if none
       newPostedLimit @11 :Float32;  # the posted limit waiting (pendingLimit) or being ignored (denied), 0 if none
+      fallbackSpeed @13 :Float32;
+      maximumSpeed @14 :Float32; # zero if the driver has not set a maximum
+      pinnedSpeed @15 :Float32;
+      requestedSpeed @16 :Float32;
+      requestReady @17 :Bool;
+      requestExpired @18 :Bool;
+      declinedCount @19 :UInt32;
+      pausedByDriver @20 :Bool;
+      guarded @21 :Bool;
       confirm @12 :Bool;            # that limit is a big drop: it waits for, or a stalk-down tap still takes it
     }
 

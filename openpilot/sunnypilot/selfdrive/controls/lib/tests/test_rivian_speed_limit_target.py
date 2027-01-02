@@ -39,13 +39,14 @@ def _planner(brand='rivian', long=True, harness=False):
   planner = object.__new__(LongitudinalPlannerSP)
   planner.CP = structs.CarParams(brand=brand, openpilotLongitudinalControl=long)
   planner.CP_SP = structs.CarParamsSP()
+  from openpilot.sunnypilot.selfdrive.controls.lib.target_guard import TargetGuard
+  planner.guard = TargetGuard()
   planner.cruise_speed_offset_ms = 0.0  # Live Learning Speed Correction off
   if harness:
     planner.CP_SP.flags |= RivianFlagsSP.LONGITUDINAL_HARNESS_UPGRADE.value
   planner.mpc = SimpleNamespace(v_cruise_for_stop_gate=0.)
   planner.events_sp = SimpleNamespace()
 
-  neutral = SimpleNamespace(update=lambda *a: None, output_v_target=255., output_a_target=0.)
   planner.scc = SimpleNamespace(
     update=lambda *a: None,
     vision=SimpleNamespace(output_v_target=255., output_a_target=0.),
@@ -58,7 +59,8 @@ def _planner(brand='rivian', long=True, harness=False):
     speed_limit_valid=False, speed_limit_last_valid=False, distance=0.,
   )
   planner.sla = SimpleNamespace(
-    update=lambda *a: None, output_v_target=255., output_a_target=0.,
+    update=lambda *a: None, output_v_target=255., output_a_target=0., accept_request=False, _paused=False, assist_selected=True,
+    confirm=False, speed_limit_pending=False, speed_kept=False,
   )
   return planner
 
@@ -68,8 +70,8 @@ def _run(planner, v_cruise, sla_target, has_limit):
   planner.resolver.speed_limit_valid = has_limit
   planner.resolver.speed_limit_last_valid = has_limit
   car_state = SimpleNamespace(vCruiseCluster=0.)
-  car_control = SimpleNamespace(enabled=True, cruiseControl=SimpleNamespace(override=False))
-  controls_state = SimpleNamespace(curvature=0.)  # the speed limit resolver's turn check reads it
+  car_control = SimpleNamespace(enabled=True, longActive=True, cruiseControl=SimpleNamespace(override=False))
+  controls_state = SimpleNamespace(curvature=0., forceDecel=False)  # the speed limit resolver's turn check reads it
 
   class Messages:
     def __getitem__(self, key):
@@ -80,11 +82,15 @@ def _run(planner, v_cruise, sla_target, has_limit):
 
 
 def test_stock_harness_limit_becomes_target_even_when_lower_than_stalk():
-  # Stalk set 35 mph (~15.6 m/s), SLA cap at 42 mph (~18.8 m/s): the limit must win and raise us.
+  # Higher limit requires a fresh confirmation after the prompt stabilizes.
   planner = _planner()
   v, _ = _run(planner, 15.6, 18.8, True)
   assert planner.source == TargetSource.speedLimitAssist
-  assert v == 18.8
+  assert v == 15.6 and planner.guard.proposal == 18.8
+  planner.guard.since -= 1
+  assert _run(planner, 15.6, 18.8, True)[0] == 15.6
+  planner.sla.accept_request = True
+  assert _run(planner, 15.6, 18.8, True)[0] == 18.8
 
 
 def test_stock_harness_limit_caps_above_set_speed():
@@ -128,7 +134,7 @@ def test_maximum_cruise_speed_caps_the_limit_target():
   # Towing with Maximum Cruise Speed at 60 mph (~26.8 m/s): a 70 mph limit (~31.3 m/s) only brings the truck up to 60
   planner = _planner()
   planner.max_cruise_speed = 26.8
-  v, _ = _run(planner, 15.6, 31.3, True)
+  v, _ = _run(planner, 30., 31.3, True)
   assert planner.source == TargetSource.speedLimitAssist
   assert v == 26.8
   assert planner.sla.output_v_target == 26.8  # what Assist reports, and the ADJUSTED box shows
@@ -137,7 +143,7 @@ def test_maximum_cruise_speed_caps_the_limit_target():
 def test_maximum_cruise_speed_leaves_a_lower_limit_alone():
   planner = _planner()
   planner.max_cruise_speed = 26.8
-  v, _ = _run(planner, 15.6, 20.1, True)
+  v, _ = _run(planner, 26.8, 20.1, True)
   assert v == 20.1
 
 
@@ -148,3 +154,35 @@ def test_maximum_cruise_speed_leaves_no_limit_to_the_stalk():
   v, _ = _run(planner, 15.6, 255., False)
   assert planner.source == TargetSource.cruise
   assert v == 15.6
+
+
+def test_losing_or_pausing_assist_cannot_raise_target():
+  planner = _planner()
+  assert _run(planner, 30., 18., True)[0] == 18.
+  for paused in (True, False):
+    planner.sla._paused = paused
+    assert _run(planner, 30., 255., paused)[0] == 18.
+    assert planner.guard.proposal == 30.
+
+
+def test_fallback_is_also_bounded_after_correction():
+  planner = _planner()
+  planner.max_cruise_speed = 24.
+  planner.cruise_speed_offset_ms = 1.
+  assert _run(planner, 24., 255., False)[0] == 24.
+
+
+def test_regular_cruise_without_assist_keeps_manual_control():
+  planner = _planner()
+  planner.sla.assist_selected = False
+  assert _run(planner, 15., 255., False)[0] == 15.
+  assert _run(planner, 19., 255., False)[0] == 19.
+
+
+def test_new_rivian_brake_default_preserves_explicit_zero():
+  from openpilot.sunnypilot.mads.helpers import read_steering_mode_param
+  planner = _planner()
+  planner.CP_SP.flags = RivianFlagsSP.ENHANCED_MADS.value
+  for value, expected in [(None, 2), (0, 0), (1, 1), (2, 2)]:
+    params = SimpleNamespace(get=lambda *args, v=value, **kw: v)
+    assert read_steering_mode_param(planner.CP, planner.CP_SP, params) == expected

@@ -111,6 +111,8 @@ class SpeedLimitAssist:
     set_speed_limit_assist_availability(self.CP, self.CP_SP, self.params)
     self._mode_assist = self.params.get("SpeedLimitMode", return_default=True) == Mode.assist
     self._paused = False
+    self.guarded = False  # selected by the stock-harness planner only
+    self.accept_request = False
     self.enabled = self._mode_assist
     self.long_enabled = False
     self.long_enabled_prev = False
@@ -291,6 +293,10 @@ class SpeedLimitAssist:
       self._pin_request = True
 
   @property
+  def assist_selected(self) -> bool:
+    return self._mode_assist
+
+  @property
   def deny_supported(self) -> bool:
     return self.CP.brand == 'rivian'
 
@@ -364,6 +370,13 @@ class SpeedLimitAssist:
     - a full stalk-down hold pins the current speed (see PIN_BUTTONS); any other stalk-down tap clears the pin."""
     deny, undeny, pin = self._deny_request, self._undeny_request, self._pin_request
     self._deny_request = self._undeny_request = self._pin_request = False
+    if self.guarded:
+      # The same tap cannot release a pin or accept a big drop AND authorize a higher speed.
+      self.accept_request = deny and not (pin or self.speed_kept or self.confirm or self.speed_limit_pending)
+      if not self.enabled:
+        deny = False
+        self._kept_speed, self._kept_overrides = 0., False
+        pin = False
     if not self.deny_supported:
       return speed_limit_final_last
 
@@ -427,6 +440,11 @@ class SpeedLimitAssist:
 
     asking = is_big_drop and not confirmed and not self.speed_limit_denied
 
+    if self.guarded:
+      # On this port a short tap accepts a prompted drop, never rejects one.
+      if deny and self.speed_kept and not asking and not self._denied_unconfirmed:
+        self._kept_speed, self._kept_overrides = 0., False
+      deny = deny and (asking or self._denied_unconfirmed) and self.confirm and not pin and since_change >= 0.5
     if undeny:
       self._denied_limit = 0.
     elif deny and self.is_enabled and (asking or (self.speed_limit_denied and self._denied_unconfirmed)):
@@ -435,19 +453,19 @@ class SpeedLimitAssist:
       self._denied_unconfirmed = False
       self._confirmed_limit = limit
       confirmed, asking = True, False
-    elif deny and self.is_enabled and is_drop and since_change <= DENY_WINDOW:
+    elif not self.guarded and deny and self.is_enabled and is_drop and since_change <= DENY_WINDOW:
       self._denied_limit = limit
       self._held_limit = before
       self._held_posted = self._posted_before_change
       self._denied_posted = self._raw_posted
       self._denied_unconfirmed = False
       self._confirmed_limit = 0.
-    elif deny and self.is_enabled and is_raise and since_change <= RAISE_DENY_WINDOW:
+    elif not self.guarded and deny and self.is_enabled and is_raise and since_change <= RAISE_DENY_WINDOW:
       self._denied_limit = limit
       self._held_limit = self._raise_from
       self._held_posted = 0. if self._raise_from_pin else self._raise_from_posted
       self._denied_posted = self._raw_posted
-    elif deny:
+    elif deny and not self.guarded:
       # back to map and vision limits
       self._denied_limit = 0.
       self._denied_unconfirmed = False
@@ -465,9 +483,11 @@ class SpeedLimitAssist:
       self._denied_unconfirmed = True
       asking = False
 
-    if pin and self.is_enabled:
+    if pin and self.is_enabled and not (self.guarded and asking):
       speed_conv = CV.MS_TO_KPH if self.is_metric else CV.MS_TO_MPH
       v_pin = round(self.v_ego * speed_conv) / speed_conv
+      if self.guarded and self._applied_limit > 0.:
+        v_pin = min(v_pin, self._applied_limit)
       if v_pin >= LIMIT_MIN_SPEED:
         self._kept_speed, self._kept_overrides = v_pin, True
         self._denied_limit = 0.  # the pin replaces an earlier deny
@@ -723,6 +743,8 @@ class SpeedLimitAssist:
       if self.speed_kept and abs(self._kept_speed - self._kept_prev) > 0.1:
         events_sp.add(EventNameSP.speedLimitSpeedKept)
 
+    if self.guarded:
+      return  # the planner publishes the actual guarded target after this update
     if self.is_active and not self.speed_limit_pending and not self.speed_limit_denied and not self.pin_overrides:
       if self._state_prev not in ACTIVE_STATES:
         self.update_active_event(events_sp)

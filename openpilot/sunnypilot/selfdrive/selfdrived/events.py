@@ -71,6 +71,7 @@ def speed_limit_drop_pending_alert(CP: car.CarParams, CS: car.CarState, sm: mess
   secs = max(1, int(assist.pendingTimeLeft + 0.99))
   return Alert(
     f"Speed limit {_limit_str(_posted(assist.newPostedLimit, assist.pendingLimit), metric)} in {secs} s",
+    "Lower limit ahead" if getattr(assist, "guarded", False) else
     f"Tap stalk down to keep {_limit_str(_posted(assist.heldPostedLimit, assist.heldLimit), metric)}",
     AlertStatus.normal, AlertSize.mid,
     Priority.LOW, VisualAlert.none, AudibleAlertSP.promptSingleHigh, .2)
