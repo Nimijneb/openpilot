@@ -99,6 +99,7 @@ class UIStateSP:
     self.torque_bar: bool = False
     self.always_show_set_speed: bool = False
     self.show_jetlink_badge: bool = True
+    self.link_selected = False
     self.evie_mode: int = 0
     self.evie_style: int = 0
     self.evie_speed_pills: bool = False
@@ -114,7 +115,8 @@ class UIStateSP:
       self.sunnylink_state.start()
     else:
       self.sunnylink_state.stop()
-    self.drive_recorder.update(self.started, self.sm)
+    self.drive_recorder.update(self.started, self.sm, self.CP is not None and self.CP.brand == 'rivian',
+                               self.link_selected and not self.chestnut_present)
 
   def onroad_brightness_handle_alerts(self, _ui_state, alert):
     if not _ui_state.received_since_started("carState"):
@@ -187,6 +189,7 @@ class UIStateSP:
     self.lane_centering_display = self.params.get_bool("LaneCenteringDisplay")
     self.lane_centering_enabled = self.params.get_bool("LaneCenteringEnabled")
     self.always_show_set_speed = self.params.get_bool("AlwaysShowSetSpeed")
+    self.link_selected = self.params.get("JetlinkLink", return_default=True) in (1, 2)
     self.show_jetlink_badge = bool(self.params.get("ShowJetlinkBadge", return_default=True))
     self.evie_mode = self.params.get("EvieMode", return_default=True)
     self.evie_style = self.params.get("EvieStyle", return_default=True)

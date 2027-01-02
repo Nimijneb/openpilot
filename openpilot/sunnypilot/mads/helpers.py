@@ -60,6 +60,8 @@ def set_alternative_experience(CP: structs.CarParams, CP_SP: structs.CarParamsSP
 
 
 def set_car_specific_params(CP: structs.CarParams, CP_SP: structs.CarParamsSP, params: Params):
+  if CP.brand not in ("mock", "rivian") and params.get("MadsSteeringMode") is None:
+    params.put("MadsSteeringMode", params.get("MadsSteeringMode", return_default=True), block=True)
   if CP.brand == "hyundai":
     # TODO-SP: This should be separated from MADS module for future implementations
     #          Use "HyundaiLongitudinalMainCruiseToggleable" param

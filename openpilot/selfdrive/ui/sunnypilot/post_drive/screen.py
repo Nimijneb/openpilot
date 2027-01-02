@@ -139,6 +139,27 @@ def open_view(drive: Drive, bars: int) -> DriveView | None:
     return None
 
 
+def draw_diagnostics(drive: Drive, x: float, y: float, width: float, compact: bool):
+  stats = drive.at_end
+  info = drive.diagnostics
+  host = info['host_percent']
+  host_text = f"{host}%" if host is not None else "–"
+  value, unit = distance_text(drive.distance)
+  share = percent(drive.distance - stats['you'], drive.distance)
+  rows = [
+    (f"{value} {unit}", f"{share}% assisted", f"{stats['takeovers']} takeovers"),
+    (f"{info['changes']} changes", f"{info['declines']} declined", f"{info['pins']} pins"),
+    (f"Host {host_text}", f"{info['fallbacks']} fallbacks", f"{info['exits']} ACC exits"),
+  ]
+  step, size = (50, 21) if compact else (180, 62)
+  text(FontWeight.BOLD, tr("Drive review"), x + width / 2, y + step * .8, size * 1.25, align=.5)
+  for i, row in enumerate(rows):
+    for j, label in enumerate(row):
+      font = FontWeight.SEMI_BOLD
+      text(font, label, x + width * (j + .5) / 3, y + step * (i + 1.7), fit(font, label, size, width / 3 - 12),
+           LIGHT if i else WHITE, align=.5)
+
+
 class ParkedScreen:
   """The truck is still on after shifting to Park, so openpilot is still onroad while the screen shows. It makes way for
   the road as soon as the driver leaves Park, and lights a display that is dimmed or off while driving."""
@@ -205,7 +226,7 @@ class PostDriveMici(NavWidget):
       return
     self._start = None
     hold = HOLD if self._view.ribbon is None else Ribbon.TURN_TIME + Ribbon.TURN_START  # once around
-    self._pager.reset(2 if week is None else 3, self.START_DELAY + self.TURN_FROM + hold)
+    self._pager.reset(2 + int(week is not None) + int(bool(drive.diagnostics)), self.START_DELAY + self.TURN_FROM + hold)
     gui_app.push_widget(self)
 
   def _handle_mouse_event(self, mouse_event: MouseEvent) -> None:
@@ -233,11 +254,13 @@ class PostDriveMici(NavWidget):
         self._draw_drive(x, rect.y, t)
       elif page == 1:
         self._draw_stats(x, rect.y)
+      elif page == 2 and self._view.drive.diagnostics:
+        draw_diagnostics(self._view.drive, x, rect.y, rect.width, True)
       elif self._week is not None:
         if self._week_since is None:
           self._week_since = now
         self._draw_week(self._week, x, rect.y, now - self._week_since)
-    if all(page != 2 for page, _ in pages):
+    if all(page != 2 + int(bool(self._view.drive.diagnostics)) for page, _ in pages):
       self._week_since = None
     self._pager.draw_dots(rect.x + rect.width / 2, rect.y + 224, 4)
 
@@ -342,7 +365,7 @@ class PostDriveBig(Widget):
       return
     self._start = None
     hold = HOLD if self._view.ribbon is None else Ribbon.TURN_TIME + Ribbon.TURN_START  # once around
-    self._pager.reset(1 if week is None else 2, self.TURN_FROM + hold)
+    self._pager.reset(1 + int(week is not None) + int(bool(drive.diagnostics)), self.TURN_FROM + hold)
     gui_app.push_widget(self)
 
   def _handle_mouse_event(self, mouse_event: MouseEvent) -> None:
@@ -377,12 +400,14 @@ class PostDriveBig(Widget):
         rl.draw_rectangle_rec(rect, rl.BLACK)
       if page == 0:
         self._draw_drive(t)
+      elif page == 1 and self._view.drive.diagnostics:
+        draw_diagnostics(self._view.drive, rect.x, rect.y + 65, rect.width, False)
       elif self._week is not None:
         if self._week_since is None:
           self._week_since = now
         self._draw_week(self._week, now - self._week_since)
       rl.rl_pop_matrix()
-    if all(page != 1 for page, _ in pages):
+    if all(page != 1 + int(bool(self._view.drive.diagnostics)) for page, _ in pages):
       self._week_since = None
     self._pager.draw_dots(rect.width / 2, 1046, 10)
 

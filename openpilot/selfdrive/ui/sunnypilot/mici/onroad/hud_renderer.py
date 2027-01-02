@@ -6,6 +6,8 @@ See the LICENSE.md file in the root directory for more details.
 """
 import raylib_nb as rl
 
+from openpilot.selfdrive.ui.sunnypilot.onroad.driver_strip import draw_feedback
+
 from opendbc.car.rivian.values import RivianFlags
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.params import Params
@@ -96,6 +98,9 @@ class HudRendererSP(HudRenderer):
     self.lane_centering_indicator.render(rect)
     self._draw_jetlink_status(rect)
     self._draw_sla_badge(rect)
+    if self._can_draw_top_icons and not (self.drawing_top_icons() and self._show_personality):
+      inset = MAX_DRAWN_WIDTH if self.drawing_top_icons() else self._chip_inset
+      draw_feedback(ui_state, self._font_bold, rect, compact=True, inset=inset)
 
   def _draw_sla_badge(self, rect: rl.Rectangle) -> None:
     """Green "SLA" while Speed Limit Assist is on, amber "SLA OFF" while a tap has paused it for this drive. Hidden, and

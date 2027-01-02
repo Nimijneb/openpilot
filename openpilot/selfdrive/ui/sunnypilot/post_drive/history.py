@@ -1,4 +1,4 @@
-"""The drives of the last days, for "this week". Totals only: when a drive ended, how far, how long and who drove. The time
+"""The drives of the last days, for "this week". Totals and relative model transition times: when a drive ended, how far, how long and who drove. The time
 zone is the only trace of where."""
 import json
 import os
@@ -87,6 +87,8 @@ class History:
     drives = [d for d in drives if d.get("key") != key and now - KEEP_DAYS * 86400 < d["end"] < now + 86400]
     drives.append({"key": key, "end": round(now), "s": round(end["duration"], 1), "takeovers": end["takeovers"], "longest": round(end["longest"]),
                    "m": [round(end[m.name.lower()]) for m in Mode]})
+    if drive.diagnostics:
+      drives[-1]["diagnostics"] = drive.diagnostics
     os.makedirs(os.path.dirname(self._path), exist_ok=True)
     with atomic_write(self._path, overwrite=True) as f:
       json.dump({"zone": zone, "drives": drives}, f)

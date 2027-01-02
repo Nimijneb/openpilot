@@ -186,3 +186,45 @@ def test_new_rivian_brake_default_preserves_explicit_zero():
   for value, expected in [(None, 2), (0, 0), (1, 1), (2, 2)]:
     params = SimpleNamespace(get=lambda *args, v=value, **kw: v)
     assert read_steering_mode_param(planner.CP, planner.CP_SP, params) == expected
+
+
+def test_guarded_stalk_drop_and_pin(monkeypatch):
+  from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit import speed_limit_assist as module
+  from opendbc.car.structs import car
+  params = SimpleNamespace(get=lambda *a, **k: 3, get_bool=lambda *a, **k: False)
+  monkeypatch.setattr(module, 'Params', lambda: params)
+  planner = _planner()
+  sla = module.SpeedLimitAssist(planner.CP, planner.CP_SP)
+  sla.guarded = True
+  events = SimpleNamespace(add=lambda event: None)
+
+  def step(limit, count=1):
+    for _ in range(count):
+      sla.update(True, False, 24., 0., 30., limit, limit, True, 0., events)
+
+  toggle = 0
+
+  def tap(button):
+    nonlocal toggle
+    toggle ^= 1 << int(button)
+    sla.update_buttons(toggle)
+
+  buttons = car.CarState.ButtonEvent.Type
+  step(30., 80)
+  assert sla.is_enabled
+  step(25., 15)
+  tap(buttons.decelCruise)
+  step(25., 60)
+  assert not sla.speed_limit_denied and sla.output_v_target == 25.
+  step(13., 20)
+  assert sla.confirm
+  tap(buttons.decelCruise)
+  step(13.)
+  assert not sla.accept_request and sla.output_v_target == 13.
+  step(27., 25)
+  tap(buttons.setCruise)
+  step(27.)
+  assert 23. < sla.kept_speed < 25.
+  tap(buttons.decelCruise)
+  step(27.)
+  assert not sla.speed_kept and not sla.accept_request
