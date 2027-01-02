@@ -2,6 +2,10 @@
 carFaultedNonCritical on Rivian: set for one frame when the stock ACM leaves ACC with no driver input in the 0.5 s
 before (route 7765f0033b0dbbdc/00000081 seg 16 at 67 mph, fc7ab18b40e110a9/00000016 seg 15 at 74 mph).
 """
+import sys
+from types import SimpleNamespace
+from unittest import mock
+
 import pytest
 
 from opendbc.can import CANPacker
@@ -19,7 +23,12 @@ class Truck:
   def __init__(self):
     CP = CarInterface.get_non_essential_params(CAR.RIVIAN_R1)
     CP.openpilotLongitudinalControl = True
-    self.CI = CarInterface(CP, structs.CarParamsSP())
+    # Keep persisted cruise preferences independent of the machine running this CAN replay.
+    params = mock.Mock()
+    params.get_bool.return_value = False
+    params.get.return_value = 0
+    with mock.patch.dict(sys.modules, {"openpilot.common.params": SimpleNamespace(Params=lambda: params)}):
+      self.CI = CarInterface(CP, structs.CarParamsSP())
     self.packer = CANPacker(DBC[CAR.RIVIAN_R1][Bus.pt])
     self.frame = 0
 
@@ -32,7 +41,7 @@ class Truck:
       self.packer.make_can_msg("VDM_AdasSts", 0, {"VDM_UserAdasRequest": stalk, "VDM_AdasFaultStatus": 1, "VDM_AdasStatus_Counter": c}),
       self.packer.make_can_msg("ACM_Status", 2, {"ACM_FeatureStatus": int(acc), "ACM_Status_Counter": c}),
       self.packer.make_can_msg("IndicatorLights", 1, {d: 2 for d in ("RearDriverDoor", "FrontPassengerDoor", "DriverDoor", "RearPassengerDoor")}
-                               | {"counter": c}),
+                               | {"IndicatorLights_Counter": c}),
     ]
     self.frame += 1
     CS, _ = self.CI.update([(int(self.frame * 1e7), [CanData(a, d, b) for a, d, b in msgs])])

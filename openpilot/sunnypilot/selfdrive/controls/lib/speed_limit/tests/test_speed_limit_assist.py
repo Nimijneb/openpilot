@@ -423,6 +423,17 @@ class TestSpeedLimitDenyRivian(OpenpilotTestCase):
     self._step(limit, v_ego=v_ego)
     return self._event_names()
 
+  def test_pause_and_resume_without_changing_mode(self):
+    limit = SPEED_LIMITS['city']
+    self._drive_at(limit)
+    self.params.put_bool("SpeedLimitAssistPaused", True, block=True)
+    self._step(limit, frames=int(1 / DT_MDL))
+    assert not self.sla.is_enabled
+    assert self.sla.output_v_target == V_CRUISE_UNSET
+    assert self.params.get("SpeedLimitMode", return_default=True) == Mode.assist
+    self.params.put_bool("SpeedLimitAssistPaused", False, block=True)
+    self._drive_at(limit)
+
   def test_no_last_limit_alert_without_a_limit(self):
     # 12-20 drive: engaged before any limit was known, "Auto adjusting to last speed limit" showed, then 38 s with no limit
     seen = set()

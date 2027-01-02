@@ -5,7 +5,8 @@ from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.interfaces import CarControllerBase
 from opendbc.car.rivian.angle_toggle import AngleSteerToggle
 from opendbc.car.rivian.ext_controller import ExternalController, get_safety_CP  # noqa: F401
-from opendbc.car.rivian.riviancan import create_angle_steering, create_lka_steering, create_longitudinal, create_wheel_touch, create_adas_status, create_acm_status
+from opendbc.car.rivian.riviancan import (create_angle_steering, create_lka_steering, create_longitudinal,
+                                           create_wheel_touch, create_adas_status, create_acm_status)
 from opendbc.car.rivian import steer_tune
 from opendbc.car.rivian.standstill_hold import StandstillHold
 from opendbc.car.rivian.values import CarControllerParams, RivianFlags
@@ -78,8 +79,8 @@ class CarController(CarControllerBase, MadsCarController):
     self._angle_master_on = True
     self._angle_eff_last = False
     self._angle_phase_last = 0
-    self._angle_sat_last = None  # None sentinel: first frame always writes, seeding the param so a
-                                 # stale True from a prior boot cannot latch the warning on
+    # Always write on the first frame so a stale True from a prior boot cannot latch the warning on.
+    self._angle_sat_last = None
     # "always torque below speed" setting (mph param -> m/s, 0 = off) and its latched state
     self._angle_min_speed_ms = 0.0
     self._low_speed_torque = False
@@ -213,8 +214,10 @@ class CarController(CarControllerBase, MadsCarController):
       long_allowed = CC.longActive and CS.out.cruiseState.enabled and not CS.out.gasPressed and not CS.out.brakePressed
       # At a stop, hold the brake until openpilot clearly asks to move off, so a plan that hovers on the stop/go
       # threshold does not nudge the truck forward. See standstill_hold.py.
+      lead = CC_SP.leadOne
       long_accel = self.standstill_hold.update(actuators.accel, actuators.longControlState, CS.out.standstill,
-                                               CS.out.vEgo, long_allowed)
+                                               CS.out.vEgo, long_allowed, CS.out.gasPressed, CS.out.brakePressed,
+                                               lead.vLead if lead.status and lead.radar else 0.0)
       if long_allowed:
         # Cancel the VDM's uncompensated regen/creep drag so the truck delivers the accel we ask for
         # (less over-braking, more willing accel). Speed-scheduled, ramps from 0 at standstill so we
