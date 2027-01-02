@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Tests the dev build runs before it publishes (build-prebuilt-arm.yaml, test job). Any failure stops the publish.
+# Pull requests run the same gate (gate-tests.yaml).
 # Run from the repo root, inside the venv, after:
 #   scons --minimal msgq_repo openpilot/common openpilot/cereal openpilot/selfdrive/controls
 #
-#   1. planner, controls, selfdrived and Rivian unit tests
+#   1. planner, controls, selfdrived, MADS and Rivian unit tests
 #   2. comma four onroad UI tests (HUD placement: the MAX box tap, the Jetlink badge)
 #   3. startup smoke test: card, radard, plannerd, selfdrived and controlsd run together on a simulated Rivian for each
 #      harness setup, and none may crash or stop publishing (a crash like plannerd's accelBoost one fails here)
@@ -28,6 +29,8 @@ python -m pytest -n "$(nproc)" -q -p no:cacheprovider \
   openpilot/sunnypilot/selfdrive/controls \
   openpilot/selfdrive/selfdrived/tests \
   openpilot/sunnypilot/selfdrive/selfdrived/tests \
+  openpilot/sunnypilot/mads/tests \
+  openpilot/sunnypilot/selfdrive/car/tests \
   openpilot/selfdrive/test/longitudinal_maneuvers \
   opendbc_repo/opendbc/car/rivian/tests \
   opendbc_repo/opendbc/sunnypilot/car/rivian/tests \

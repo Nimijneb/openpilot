@@ -1,0 +1,45 @@
+name: Gate Tests
+
+# The dev build's test gate (release/ci/gate_tests.sh) on pull requests, so a failure shows before the merge and not at
+# the next build. It builds no models and publishes nothing. To run it only by hand, remove pull_request below.
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gate-tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    # same steps as the test job in build-prebuilt-arm.yaml
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout (submodules, shallow)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Install uv
+        run: |
+          curl --retry 5 --retry-delay 5 --retry-all-errors -LsSf https://astral.sh/uv/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Python environment
+        run: uv sync --frozen --extra tools --python 3.12
+
+      - name: Build what the tests need
+        run: |
+          source .venv/bin/activate
+          export PYTHONPATH="${GITHUB_WORKSPACE}"
+          scons -j"$(nproc)" --minimal msgq_repo openpilot/common openpilot/cereal openpilot/selfdrive/controls
+
+      - name: Gate tests
+        run: |
+          source .venv/bin/activate
+          release/ci/gate_tests.sh
